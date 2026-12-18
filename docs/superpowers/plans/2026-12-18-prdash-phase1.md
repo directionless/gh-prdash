@@ -99,7 +99,7 @@ type Repo struct {
 }
 type Config struct {
     Repos          []Repo
-    CopilotLogin   string        // default "copilot-pull-request-reviewer"
+    CopilotLogin   string        // default "copilot-pull-request-reviewer"; compared with any "[bot]" suffix stripped
     IgnoreLogins   []string      // extra bot/human logins to drop from "others"
     Listen         string        // default "127.0.0.1:8765"
     RefreshEvery   time.Duration // default 5m; JSON "refresh_minutes"
@@ -110,7 +110,7 @@ func (r Repo) String() string             // "owner/name"
 ```
 JSON shape:
 ```json
-{ "repos": [{"repo": "osquery/osquery", "cla_check": "(?i)easycla"}],
+{ "repos": [{"repo": "osquery/osquery", "cla_check": "^EasyCLA$"}],
   "copilot_login": "copilot-pull-request-reviewer",
   "ignore_logins": ["dependabot"], "listen": "127.0.0.1:8765", "refresh_minutes": 5 }
 ```
@@ -186,30 +186,33 @@ GraphQL (per page, `first: 50`, `after: $cursor`, `states: OPEN`, order `CREATED
 
 ---
 
-### Task 4: Copilot verdict parser (from real fixtures)
+### Task 4: Copilot verdict parser
 
 **Files:**
-- Create: `pkg/derive/copilot.go`, `pkg/derive/copilot_test.go`, `pkg/derive/testdata/copilot/*.md`
+- Create: `pkg/derive/copilot.go`, `pkg/derive/copilot_test.go`
+- Already present (collected 2026-12-18 from osquery/osquery via the public REST API): `pkg/derive/testdata/copilot/*.md`. Each filename prefix is the expected verdict: `green-*`, `yellow-*`, `blue-*`, `failed-*`.
+
+Observed format: Copilot reviews are posted by `copilot-pull-request-reviewer[bot]`, always with state COMMENTED. A real review starts with `<!-- ccr-overview-v2 -->` and then a heading line:
+- `### 🟢 Approval recommended` → green
+- `### 🟡 Changes recommended` → yellow
+- `### 🔵 Needs a closer look` → blue
+- `🔴` was not observed, but map a `### 🔴 …` heading to red in case it appears.
+
+A failed attempt has a body starting `Copilot was unable to review this pull request` (quota) or `Copilot encountered an error and was unable to review` (error). A PR often has a real verdict followed by failed attempts.
 
 **Interfaces:**
 - Produces:
 ```go
-type Verdict int // VerdictNone (no Copilot review), VerdictGreen, VerdictYellow, VerdictRed, VerdictUnknown
+type Verdict int // VerdictNone (no Copilot review), VerdictGreen, VerdictYellow, VerdictBlue, VerdictRed, VerdictFailed, VerdictUnknown
 func ParseCopilotVerdict(body string) Verdict // never VerdictNone
-func (v Verdict) String() string             // "none","green","yellow","red","unknown"
+func (v Verdict) String() string             // "none","green","yellow","blue","red","failed","unknown"
 ```
 
-- [ ] **Step 1: Collect fixtures.** This needs an authenticated `gh`. Run the following, adjusting the login if the results show a different Copilot author login (and if so, update the default in Task 2):
-```bash
-gh api graphql -f query='{repository(owner:"osquery",name:"osquery"){pullRequests(last:60){nodes{number reviews(first:20){nodes{author{login __typename} body}}}}}}' \
-  | jq -r '.data.repository.pullRequests.nodes[] | .number as $n | .reviews.nodes[] | select(.author.__typename=="Bot") | "\($n)\t\(.author.login)"' | sort -u
-```
-  Then save at least two bodies per verdict colour you can find, plus one body that carries no traffic light, as `testdata/copilot/<green|yellow|red|unknown>-<pr>.md`. Record the observed Copilot login and the verdict marker in a comment at the top of `copilot.go`. **If no traffic light appears in any body, stop and report back. The spec assumes one exists.**
-- [ ] **Step 2: Write the failing test** `TestParseCopilotVerdictFixtures`: for each file in `testdata/copilot`, expect the verdict named by the filename prefix. Also `TestParseCopilotVerdictEmpty`: `""` → `VerdictUnknown`.
-- [ ] **Step 3: Run** `go test ./pkg/derive/ -run Copilot`. Expected: FAIL.
-- [ ] **Step 4: Implement** `ParseCopilotVerdict`, matching the marker exactly as observed in the fixtures and nothing looser. If more than one marker appears, the last one wins.
-- [ ] **Step 5: Run.** Expected: PASS.
-- [ ] **Step 6: Commit** `derive: parse Copilot traffic-light verdict`.
+- [ ] **Step 1: Write the failing tests.** `TestParseCopilotVerdictFixtures`: for each file in `testdata/copilot`, expect the verdict named by the filename prefix. `TestParseCopilotVerdictSynthetic` (table): `"<!-- ccr-overview-v2 -->\n\n### 🔴 Something"` → red. `""` → unknown. `"LGTM"` → unknown. `"<!-- ccr-overview-v2 -->\n\n### 🟣 New thing"` → unknown.
+- [ ] **Step 2: Run** `go test ./pkg/derive/ -run Copilot`. Expected: FAIL.
+- [ ] **Step 3: Implement** `ParseCopilotVerdict`. Match the first line that starts with `### ` and map the emoji right after it. Match the two failure prefixes. Anything else is unknown.
+- [ ] **Step 4: Run.** Expected: PASS.
+- [ ] **Step 5: Commit** `derive: parse Copilot review verdict`.
 
 ---
 
@@ -230,7 +233,12 @@ type PersonReview struct {
     PushesSince int  // commits after the reviewed SHA; -1 = unknown (SHA not in CommitSHAs, e.g. force-push)
     URL         string
 }
-type CopilotReview struct { Verdict Verdict; Stale bool; URL string }
+type CopilotReview struct {
+    Verdict      Verdict // latest non-failed verdict; VerdictNone when Copilot never produced one
+    Stale        bool    // that verdict's review is not on HeadSHA
+    URL          string  // that verdict's review
+    LastFailed   bool    // Copilot's most recent attempt (any SHA) was VerdictFailed: worth re-requesting
+}
 type Reviews struct {
     Viewer  PersonReview   // State "" when the viewer never reviewed
     Others  []PersonReview // humans except viewer, PR author, bots, ignored logins; sorted by Login
@@ -241,7 +249,8 @@ func SummarizeReviews(pr github.PR, viewer, copilotLogin string, ignore []string
 Rules (the reasoning, for the implementer):
 - A person's **State** is their latest APPROVED / CHANGES_REQUESTED / DISMISSED review if they have one, else COMMENTED if they have any. A thread reply after an approval doesn't erase the approval.
 - **Stale / PushesSince** comes from the person's latest review of *any* state. `PushesSince = len(CommitSHAs) - 1 - index(reviewedSHA)`. If the SHA isn't found, it's -1 and Stale is true.
-- Copilot uses its latest review, with its verdict parsed by `ParseCopilotVerdict`.
+- Copilot: Verdict is its latest review whose parsed verdict isn't `VerdictFailed`. `LastFailed` is true when its very latest review is `VerdictFailed`. With only failed attempts, Verdict is `VerdictNone` and LastFailed is true.
+- Copilot is matched by login with any `[bot]` suffix stripped from both sides.
 - Logins are compared case-insensitively.
 
 - [ ] **Step 1: Write failing tests** (table-driven, built from `github.PR` literals):
@@ -251,7 +260,9 @@ Rules (the reasoning, for the implementer):
   - `TestViewerNeverReviewed`: State `""`.
   - `TestDismissedKeepsHistory`: APPROVED@a later DISMISSED@a, head c → State `dismissed`, Stale true.
   - `TestOthersFiltering`: the reviews come from the viewer, the PR author (a COMMENTED reply), a Bot, an ignored login, a Copilot login, and two humans (`bob` APPROVED, `Alice` COMMENTED). Others = `[Alice commented, bob approved]`.
-  - `TestCopilotLatest`: two Copilot reviews. The later body parses as red → Verdict red. With no Copilot review → VerdictNone.
+  - `TestCopilotLatest`: green@a then yellow@c (head c) → yellow, not stale. No Copilot review → VerdictNone, LastFailed false.
+  - `TestCopilotFailedAfterVerdict`: yellow@c then two quota failures → Verdict yellow, LastFailed true. Only failures → VerdictNone, LastFailed true.
+  - `TestCopilotBotSuffix`: review author `copilot-pull-request-reviewer[bot]` with config login `copilot-pull-request-reviewer` is recognized as Copilot, and vice versa.
 - [ ] **Step 2: Run** `go test ./pkg/derive/ -run 'Viewer|Dismissed|Others|Copilot'`. Expected: FAIL.
 - [ ] **Step 3: Implement** `SummarizeReviews`.
 - [ ] **Step 4: Run.** Expected: PASS.
@@ -360,8 +371,8 @@ Page contract (port the look from `mockups/columns-v3.html`, but render **all ro
 - Header: the viewer login, "refreshed N min ago", a refresh form button, checkboxes `#lanes` (default on) and `#drafts` (default off), and an error banner listing `Snapshot.Errors` when non-empty.
 - `<div id="lanes-view">`: one `<section class="l-{{lane}}" data-lane>` per non-empty lane, in `LaneOrder`, each with an `h2` (title, count, hint) and its own `<table>`. The `mine` section has class `collapsed` by default.
 - `<div id="flat-view" hidden>`: one table with all rows except `mine`.
-- Columns: PR | author | age | CLA | CI | you | others | copilot. The CLA column is omitted if no configured repo has a `cla_check`. The PR cell has a link to `PR.URL`, the `+A −D` link to `DiffURL` (green/red), a draft badge, and a truncated title with a `title=` tooltip. The stale "you" pill is struck through, followed by "N pushes since" or "updated since" when -1. Copilot pill links to its review URL, "unknown" pill when verdict unknown.
-- Each `<tr>` has `data-draft`, and `data-sort-<col>` attributes holding the sort keys from the spec's column table (pr=number, author=lowercased login, age=days, cla/ci: fail=0 pending=1 pass=2 none=3, you: none=-1 changes=0 dismissed=1 commented=2 approved=3, others=count, copilot: red=0 yellow=1 unknown=2 green=3 none=4).
+- Columns: PR | author | age | CLA | CI | you | others | copilot. The CLA column is omitted if no configured repo has a `cla_check`. The PR cell has a link to `PR.URL`, the `+A −D` link to `DiffURL` (green/red), a draft badge, and a truncated title with a `title=` tooltip. The stale "you" pill is struck through, followed by "N pushes since" or "updated since" when -1. Copilot pill links to its review URL, labelled green/yellow/blue/red/unknown (blue = "closer look"), struck through when stale. A `failed` marker appears beside it (or alone) when LastFailed.
+- Each `<tr>` has `data-draft`, and `data-sort-<col>` attributes holding the sort keys from the spec's column table (pr=number, author=lowercased login, age=days, cla/ci: fail=0 pending=1 pass=2 none=3, you: none=-1 changes=0 dismissed=1 commented=2 approved=3, others=count, copilot: red=0 yellow=1 blue=2 unknown=3 green=4 none=5).
 - `app.js` only: toggles `#lanes-view`/`#flat-view`, hides `tr[data-draft=true]` unless drafts is checked, collapses sections when an `h2` is clicked, sorts each `tbody` by `data-sort-*` when a `th` is clicked (cycle asc → desc → original order, kept by a `data-idx` attribute), and persists the toggles and collapsed lanes in `localStorage`. No `innerHTML`.
 
 - [ ] **Step 1: Write failing tests** (use the skeleton's `fetch` helper pattern; seed the Store through a fake Fetcher):
@@ -396,7 +407,7 @@ Page contract (port the look from `mockups/columns-v3.html`, but render **all ro
 - [ ] **Step 5: Manual end-to-end.** Copy `config.example.json` to `~/.config/prdash/config.json` with `osquery/osquery`, run `make build && ./prdash`, and confirm:
   - the page loads within a few seconds, and the PR count matches `gh pr list -R osquery/osquery --limit 500 | wc -l`
   - your own reviewed PRs land in the expected lanes (spot-check 3 against GitHub)
-  - the CLA column shows the EasyCLA state (fix the `cla_check` pattern in the example if the real check name differs)
+  - the CLA column shows the `EasyCLA` status
   - sorting, the swimlane toggle, drafts, collapse and the ↻ button all work, and the toggles survive a reload
   - the `+A −D` link lands on the diff
   

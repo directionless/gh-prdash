@@ -81,17 +81,20 @@ their latest state and the commit SHA it was submitted against, along with the
 body of Copilot's review.
 
 - **CLA:** a check or status context whose name matches a per-repo configured
-  pattern (osquery: EasyCLA, to be confirmed against a real PR). It shows as
-  its own badge, separate from the rest of CI. If no pattern is configured,
-  the CLA badge is hidden.
+  pattern (osquery: the commit status `EasyCLA`, confirmed). It shows as its
+  own badge, separate from the rest of CI. If no pattern is configured, the
+  CLA badge is hidden.
 - **CI:** the rollup over all checks except the CLA check: green, red, or
   pending.
-- **Copilot:** reviews by the Copilot reviewer bot. The login is configurable,
-  with a default of the current Copilot reviewer login, which the builder
-  should confirm. Copilot posts a traffic light in its comment body, and the
-  verdict is parsed from that text. **The builder must collect several real
-  Copilot review bodies as test fixtures before writing the parser.** If
-  parsing fails, show "reviewed, verdict unknown" with a link, not an error.
+- **Copilot:** reviews by `copilot-pull-request-reviewer[bot]` (configurable;
+  compared without the `[bot]` suffix). Reviews are always COMMENTED. The
+  verdict is the heading after `<!-- ccr-overview-v2 -->`: 🟢 Approval
+  recommended, 🟡 Changes recommended, 🔵 Needs a closer look (and 🔴 if it ever
+  appears). Copilot often fails ("unable to review… insufficient remaining
+  quota", "encountered an error"), frequently after a real verdict. The cell
+  shows the latest real verdict, plus a "failed" marker when the most recent
+  attempt failed. That marker is the hook for the later "nudge Copilot"
+  action. Real bodies are kept as test fixtures.
 - **Other reviewers:** each non-viewer, non-bot reviewer's latest review state
   (approved / changes requested / commented), shown as a list in one cell.
   Bots other than Copilot are ignored. The bot list is configurable.
