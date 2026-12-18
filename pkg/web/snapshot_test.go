@@ -186,3 +186,30 @@ func TestRunRefreshesUntilCancelled(t *testing.T) {
 		t.Fatal("Run did not return")
 	}
 }
+
+func TestFetchedAtOnlyAdvancesOnSuccess(t *testing.T) {
+	f := &fakeFetcher{viewer: "me"}
+	f.set(map[string]error{"o/a": errors.New("down"), "o/b": errors.New("down")}, nil)
+	clock := time.Unix(5000, 0)
+	s := NewStore(testCfg(), f, func() time.Time { return clock })
+	s.Refresh(t.Context())
+	snap := s.Snapshot()
+	if !snap.FetchedAt.IsZero() || len(snap.Errors) != 2 {
+		t.Fatalf("all failed: FetchedAt = %v, errors = %v", snap.FetchedAt, snap.Errors)
+	}
+
+	clock = time.Unix(6000, 0)
+	f.set(map[string]error{"o/b": errors.New("down")}, map[string][]github.PR{"o/a": {pr("o/a", 1, "x")}})
+	s.Refresh(t.Context())
+	if got := s.Snapshot().FetchedAt; !got.Equal(clock) {
+		t.Fatalf("one repo ok: FetchedAt = %v, want %v", got, clock)
+	}
+
+	clock = time.Unix(7000, 0)
+	f.set(map[string]error{"o/a": errors.New("down"), "o/b": errors.New("down")}, nil)
+	s.Refresh(t.Context())
+	snap = s.Snapshot()
+	if !snap.FetchedAt.Equal(time.Unix(6000, 0)) || len(snap.Errors) != 2 || len(snap.Rows) != 1 {
+		t.Fatalf("all failed after success: FetchedAt = %v, errors = %v, rows = %d", snap.FetchedAt, snap.Errors, len(snap.Rows))
+	}
+}

@@ -126,6 +126,14 @@ func (c *Config) Validate() error {
 	if len(c.Repos) == 0 {
 		return errors.New("config has no repos")
 	}
+	seen := map[string]bool{}
+	for _, r := range c.Repos {
+		k := strings.ToLower(r.String())
+		if seen[k] {
+			return fmt.Errorf("duplicate repo %s", r)
+		}
+		seen[k] = true
+	}
 	if c.RefreshEvery < time.Minute {
 		return errors.New("refresh_minutes must be at least 1")
 	}

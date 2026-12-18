@@ -135,7 +135,12 @@ func serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, debug, 
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutCtx); err != nil {
-		return fmt.Errorf("shutting down: %w", err)
+		// A slow handler outlived the grace period. The signal asked us to
+		// stop, so cut the connections and still exit cleanly.
+		logger.Warn("shutdown timed out; closing connections", "err", err)
+		if err := srv.Close(); err != nil {
+			logger.Warn("closing server", "err", err)
+		}
 	}
 	return nil
 }

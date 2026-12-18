@@ -41,6 +41,9 @@ type Store struct {
 
 	refreshMu sync.Mutex // serializes Refresh calls
 
+	baseMu sync.Mutex
+	stop   <-chan struct{} // closed when Run's context is done; nil before Run
+
 	mu      sync.Mutex
 	viewer  string                 // from the last successful lookup
 	lastPRs map[string][]github.PR // last good PRs per "owner/name"
@@ -129,22 +132,54 @@ func (s *Store) Refresh(ctx context.Context) {
 		s.lastPRs[key] = results[i].prs
 	}
 
+	fetched := false
+	for i := range s.cfg.Repos {
+		if results[i].err == nil {
+			fetched = true
+		}
+	}
+
 	var all []github.PR
 	for _, r := range s.cfg.Repos {
 		all = append(all, s.lastPRs[r.String()]...)
 	}
 	now := s.now()
+	fetchedAt := s.current.FetchedAt // only advances when some repo fetch succeeded
+	if fetched {
+		fetchedAt = now
+	}
 	s.current = Snapshot{
 		Viewer:    s.viewer,
 		Rows:      derive.BuildRows(all, s.viewer, s.repos, s.cfg.CopilotLogin, s.cfg.IgnoreLogins, now),
-		FetchedAt: now,
+		FetchedAt: fetchedAt,
 		Errors:    errs,
 		HasCLA:    s.hasCLA,
 	}
 }
 
+// RefreshNow refreshes on the context given to Run, not on a request's: an
+// aborted browser request must not cancel the fetch, and shutting down must.
+func (s *Store) RefreshNow() {
+	s.baseMu.Lock()
+	stop := s.stop
+	s.baseMu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-stop: // nil before Run: never ready
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	s.Refresh(ctx)
+}
+
 // Run refreshes now, then every cfg.RefreshEvery until ctx is done.
 func (s *Store) Run(ctx context.Context) {
+	s.baseMu.Lock()
+	s.stop = ctx.Done()
+	s.baseMu.Unlock()
 	s.Refresh(ctx)
 	t := time.NewTicker(s.cfg.RefreshEvery)
 	defer t.Stop()

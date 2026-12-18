@@ -239,7 +239,7 @@ func Handler(s *Store, logger *slog.Logger) http.Handler {
 		}
 	})
 	mux.HandleFunc("POST /refresh", func(w http.ResponseWriter, r *http.Request) {
-		s.Refresh(r.Context())
+		s.RefreshNow()
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	})
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))

@@ -69,6 +69,7 @@ func TestLoadRejects(t *testing.T) {
 		{"non-loopback", `{"repos":[{"repo":"a/b"}],"listen":"0.0.0.0:8765"}`, "loopback"},
 		{"no host", `{"repos":[{"repo":"a/b"}],"listen":":8765"}`, "loopback"},
 		{"zero refresh", `{"repos":[{"repo":"a/b"}],"refresh_minutes":0}`, "refresh_minutes"},
+		{"duplicate repo", `{"repos":[{"repo":"a/b"},{"repo":"a/c"},{"repo":"A/B"}]}`, "duplicate"},
 		{"unknown field", `{"repos":[{"repo":"a/b"}],"bogus":1}`, "bogus"},
 	}
 	for _, tt := range tests {

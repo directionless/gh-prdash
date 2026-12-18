@@ -217,3 +217,27 @@ func TestPageOutdatedApproval(t *testing.T) {
 		t.Error("missing outdated approval note")
 	}
 }
+
+// ctxFetcher fails a fetch whose context is already cancelled.
+type ctxFetcher struct{ fakeFetcher }
+
+func (f *ctxFetcher) FetchOpenPRs(ctx context.Context, r config.Repo) ([]github.PR, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return f.fakeFetcher.FetchOpenPRs(ctx, r)
+}
+
+func TestRefreshSurvivesAbortedRequest(t *testing.T) {
+	f := &ctxFetcher{fakeFetcher{viewer: "me"}}
+	f.set(nil, map[string][]github.PR{"o/r": {wpr(1, "x")}})
+	s := NewStore(oneRepoCfg(), f, fixedNow)
+	h := Handler(s, slog.New(slog.DiscardHandler))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // the browser went away before the refresh ran
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/refresh", nil)
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if snap := s.Snapshot(); len(snap.Errors) != 0 || len(snap.Rows) != 1 {
+		t.Fatalf("errors = %v, rows = %d", snap.Errors, len(snap.Rows))
+	}
+}
