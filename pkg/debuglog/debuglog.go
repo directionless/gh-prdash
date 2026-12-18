@@ -1,5 +1,5 @@
-// Package debuglog logs each HTTP request and response in full, for -debug.
-// Not for production: it logs every header.
+// Package debuglog logs each request the local server receives, for -debug.
+// It logs every header, with Authorization redacted.
 package debuglog
 
 import (
@@ -10,12 +10,12 @@ import (
 	"time"
 )
 
-// Wrap logs every request to next, except health and metrics probes, at
+// Wrap logs every request to next, except health probes, at
 // Debug level: method, path, client, request headers, then status, response
 // headers, size and duration. Authorization values are redacted.
 func Wrap(next http.Handler, logger *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" || r.URL.Path == "/metrics" {
+		if r.URL.Path == "/healthz" {
 			next.ServeHTTP(w, r)
 			return
 		}

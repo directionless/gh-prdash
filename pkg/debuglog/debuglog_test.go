@@ -46,9 +46,7 @@ func TestWrapLogsRequestAndResponse(t *testing.T) {
 }
 
 func TestWrapSkipsProbes(t *testing.T) {
-	for _, p := range []string{"/healthz", "/metrics"} {
-		if out := serve(t, p, nil); out != "" {
-			t.Errorf("%s logged:\n%s", p, out)
-		}
+	if out := serve(t, "/healthz", nil); out != "" {
+		t.Errorf("/healthz logged:\n%s", out)
 	}
 }
