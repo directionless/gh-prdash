@@ -1,0 +1,32 @@
+{"data":{"repository":{"pullRequests":{
+  "pageInfo":{"hasNextPage":true,"endCursor":"c1"},
+  "nodes":[
+    {
+      "number":101,"title":"Fix the thing","url":"https://github.com/o/r/pull/101",
+      "createdAt":"2026-12-01T10:00:00Z","isDraft":false,"additions":12,"deletions":3,
+      "reviewDecision":null,"headRefOid":"sha3",
+      "author":{"login":"alice"},
+      "commits":{"nodes":[{"commit":{"oid":"sha1"}},{"commit":{"oid":"sha2"}},{"commit":{"oid":"sha3"}}]},
+      "reviews":{"nodes":[
+        {"author":{"login":"copilot-pull-request-reviewer","__typename":"Bot"},"state":"COMMENTED","body":"Copilot reviewed","url":"https://github.com/o/r/pull/101#pullrequestreview-1","submittedAt":"2026-12-01T10:05:00Z","commit":{"oid":"sha1"}},
+        {"author":{"login":"bob","__typename":"User"},"state":"PENDING","body":"draft","url":"https://github.com/o/r/pull/101#pullrequestreview-2","submittedAt":null,"commit":{"oid":"sha2"}},
+        {"author":{"login":"bob","__typename":"User"},"state":"CHANGES_REQUESTED","body":"Please fix","url":"https://github.com/o/r/pull/101#pullrequestreview-3","submittedAt":"2026-12-02T09:00:00Z","commit":{"oid":"sha2"}}
+      ]},
+      "lastCommit":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","conclusion":null},
+        {"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"SUCCESS"},
+        {"__typename":"StatusContext","context":"EasyCLA","state":"FAILURE"}
+      ]}}}}]}
+    },
+    {
+      "number":102,"title":"Ghost PR","url":"https://github.com/o/r/pull/102",
+      "createdAt":"2026-12-03T10:00:00Z","isDraft":true,"additions":1,"deletions":0,
+      "reviewDecision":"APPROVED","headRefOid":"shaa",
+      "author":null,
+      "commits":{"nodes":[{"commit":{"oid":"shaa"}}]},
+      "reviews":{"nodes":[
+        {"author":null,"state":"APPROVED","body":"","url":"https://github.com/o/r/pull/102#pullrequestreview-4","submittedAt":"2026-12-03T11:00:00Z","commit":{"oid":"shaa"}}
+      ]},
+      "lastCommit":{"nodes":[{"commit":{"statusCheckRollup":null}}]}
+    }
+  ]}}}}
