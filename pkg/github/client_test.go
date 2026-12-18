@@ -165,3 +165,22 @@ func TestViewer(t *testing.T) {
 		t.Fatalf("got %q, %v", got, err)
 	}
 }
+
+func TestFetchKeepsNewestCheckRun(t *testing.T) {
+	c, _, _ := serve(t, fixture(t, "reruns.json"))
+	prs, err := c.FetchOpenPRs(t.Context(), testRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// build: FAILURE then re-run SUCCESS in the same workflow -> one pass.
+	// test: same name in two workflows -> both kept.
+	// lint: null startedAt is oldest -> the dated SUCCESS wins.
+	// tie: equal startedAt -> the later one in list order wins.
+	want := []Check{
+		{"build", CheckPass}, {"test", CheckPass}, {"test", CheckFail},
+		{"lint", CheckPass}, {"tie", CheckPass}, {"EasyCLA", CheckPass},
+	}
+	if got := prs[0].Checks; !slices.Equal(got, want) {
+		t.Errorf("Checks = %v, want %v", got, want)
+	}
+}

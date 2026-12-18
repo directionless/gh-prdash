@@ -108,6 +108,35 @@ type oidNode struct {
 	} `json:"commit"`
 }
 
+// contextNode is a CheckRun or StatusContext from statusCheckRollup.
+type contextNode struct {
+	Typename   string     `json:"__typename"`
+	Name       string     `json:"name"`
+	Status     string     `json:"status"`
+	Conclusion string     `json:"conclusion"`
+	StartedAt  *time.Time `json:"startedAt"`
+	CheckSuite *struct {
+		WorkflowRun *struct {
+			Workflow *struct {
+				Name string `json:"name"`
+			} `json:"workflow"`
+		} `json:"workflowRun"`
+	} `json:"checkSuite"`
+	Context string `json:"context"`
+	State   string `json:"state"`
+}
+
+type checkKey struct{ workflow, name string }
+
+// runKey identifies a CheckRun across re-runs.
+func (k contextNode) runKey() checkKey {
+	key := checkKey{name: k.Name}
+	if cs := k.CheckSuite; cs != nil && cs.WorkflowRun != nil && cs.WorkflowRun.Workflow != nil {
+		key.workflow = cs.WorkflowRun.Workflow.Name
+	}
+	return key
+}
+
 type prNode struct {
 	Number         int       `json:"number"`
 	Title          string    `json:"title"`
@@ -139,14 +168,7 @@ type prNode struct {
 			Commit struct {
 				StatusCheckRollup *struct {
 					Contexts struct {
-						Nodes []struct {
-							Typename   string `json:"__typename"`
-							Name       string `json:"name"`
-							Status     string `json:"status"`
-							Conclusion string `json:"conclusion"`
-							Context    string `json:"context"`
-							State      string `json:"state"`
-						} `json:"nodes"`
+						Nodes []contextNode `json:"nodes"`
 					} `json:"contexts"`
 				} `json:"statusCheckRollup"`
 			} `json:"commit"`
@@ -227,16 +249,49 @@ func convertPR(repo string, n prNode) PR {
 		if lc.Commit.StatusCheckRollup == nil {
 			continue
 		}
-		for _, k := range lc.Commit.StatusCheckRollup.Contexts.Nodes {
-			switch k.Typename {
-			case "CheckRun":
-				pr.Checks = append(pr.Checks, Check{Name: k.Name, State: checkRunState(k.Status, k.Conclusion)})
-			case "StatusContext":
-				pr.Checks = append(pr.Checks, Check{Name: k.Context, State: statusState(k.State)})
-			}
-		}
+		pr.Checks = append(pr.Checks, convertContexts(lc.Commit.StatusCheckRollup.Contexts.Nodes)...)
 	}
 	return pr
+}
+
+// convertContexts maps rollup contexts to Checks. A re-run adds a new CheckRun
+// with the same name and workflow, so only the newest run per (workflow, name)
+// is kept: a null startedAt is oldest, and on a tie the later one in list
+// order wins. Survivors keep list order.
+func convertContexts(nodes []contextNode) []Check {
+	type run struct {
+		at  time.Time
+		idx int
+	}
+	newest := map[checkKey]run{}
+	for i, k := range nodes {
+		if k.Typename != "CheckRun" {
+			continue
+		}
+		key := k.runKey()
+		var at time.Time
+		if k.StartedAt != nil {
+			at = *k.StartedAt
+		}
+		if prev, ok := newest[key]; ok && at.Before(prev.at) {
+			continue
+		}
+		newest[key] = run{at: at, idx: i}
+	}
+	var out []Check
+	for i, k := range nodes {
+		switch k.Typename {
+		case "CheckRun":
+			key := k.runKey()
+			if newest[key].idx != i {
+				continue
+			}
+			out = append(out, Check{Name: k.Name, State: checkRunState(k.Status, k.Conclusion)})
+		case "StatusContext":
+			out = append(out, Check{Name: k.Context, State: statusState(k.State)})
+		}
+	}
+	return out
 }
 
 func checkRunState(status, conclusion string) CheckState {
