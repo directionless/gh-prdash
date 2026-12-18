@@ -132,8 +132,8 @@ func TestPageStaleAndErrors(t *testing.T) {
 	b.Reviews = []github.Review{{Author: "me", State: "APPROVED", CommitSHA: "gone"}}
 	h, _ := pageFor(t, oneRepoCfg(), map[string]error{"o/other": io.ErrUnexpectedEOF}, a, b)
 	body := getPage(t, h)
-	if !strings.Contains(body, "2 pushes since") {
-		t.Error("missing 2 pushes since")
+	if !strings.Contains(body, "2 commits since") {
+		t.Error("missing 2 commits since")
 	}
 	if !strings.Contains(body, "updated since") {
 		t.Error("missing updated since")
@@ -203,5 +203,17 @@ func TestStaticAndHealth(t *testing.T) {
 	}
 	if code, _, _ := fetch(t, h, http.MethodGet, "/nope"); code != http.StatusNotFound {
 		t.Errorf("GET /nope = %d", code)
+	}
+}
+
+func TestPageOutdatedApproval(t *testing.T) {
+	a := wpr(1, "x")
+	a.Reviews = []github.Review{
+		{Author: "me", State: "APPROVED", CommitSHA: "c1"},
+		{Author: "me", State: "COMMENTED", CommitSHA: "c3"},
+	}
+	h, _ := pageFor(t, oneRepoCfg(), nil, a)
+	if body := getPage(t, h); !strings.Contains(body, "approval on an older commit") {
+		t.Error("missing outdated approval note")
 	}
 }

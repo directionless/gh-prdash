@@ -28,7 +28,9 @@ func TestChooseLane(t *testing.T) {
 		{"approved no decision no other", "a", "me", "", Reviews{Viewer: approved}, StatusPass, StatusPass, LaneApproved},
 		{"approved ci pending", "a", "me", "APPROVED", Reviews{Viewer: approved}, StatusPass, StatusPending, LaneApproved},
 		{"approved cla fail", "a", "me", "APPROVED", Reviews{Viewer: approved}, StatusFail, StatusPass, LaneApproved},
-		{"approved stale", "a", "me", "APPROVED", Reviews{Viewer: PersonReview{State: StateApproved, Stale: true}}, StatusPass, StatusPass, LanePushed},
+		{"approved stale", "a", "me", "APPROVED", Reviews{Viewer: PersonReview{State: StateApproved, Stale: true, StateStale: true}}, StatusPass, StatusPass, LanePushed},
+		{"approved on older commit, replied since", "a", "me", "APPROVED", Reviews{Viewer: PersonReview{State: StateApproved, StateStale: true}}, StatusPass, StatusPass, LanePushed},
+		{"approved on older commit, other approval", "a", "me", "", Reviews{Viewer: PersonReview{State: StateApproved, StateStale: true}, Others: other}, StatusPass, StatusPass, LanePushed},
 		{"changes", "a", "me", "", Reviews{Viewer: PersonReview{State: StateChanges}}, StatusPass, StatusPass, LaneWaiting},
 		{"commented stale", "a", "me", "", Reviews{Viewer: PersonReview{State: StateCommented, Stale: true}}, StatusPass, StatusPass, LanePushed},
 		{"dismissed", "a", "me", "", Reviews{Viewer: PersonReview{State: StateDismissed}}, StatusPass, StatusPass, LaneWaiting},
@@ -50,7 +52,7 @@ func TestLaneText(t *testing.T) {
 			t.Errorf("lane %q has no title", l)
 		}
 	}
-	if LaneMine.Hint() != "" || LaneReady.Hint() != "you + someone else approved, CI green" {
+	if LaneMine.Hint() != "" || LaneReady.Hint() != "approved per repo rules, CI green" {
 		t.Error("unexpected hints")
 	}
 }
@@ -98,5 +100,28 @@ func TestBuildRowsLaneGrouping(t *testing.T) {
 	rows := BuildRows(prs, "me", nil, "", nil, now)
 	if rows[0].Lane != LaneNew || rows[1].Lane != LaneMine {
 		t.Errorf("lanes %q %q", rows[0].Lane, rows[1].Lane)
+	}
+}
+
+func TestBuildRowsApprovedOlderCommitThenReplied(t *testing.T) {
+	now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+	mk := func(sha string) github.PR {
+		return github.PR{
+			Repo: "o/r", Number: 1, Author: "a", CreatedAt: now, HeadSHA: "c", CommitSHAs: []string{"a", "b", "c"},
+			ReviewDecision: "APPROVED",
+			Checks:         []github.Check{{Name: "build", State: github.CheckPass}},
+			Reviews: []github.Review{
+				{Author: "me", State: "APPROVED", CommitSHA: "a"},
+				{Author: "me", State: "COMMENTED", CommitSHA: sha},
+			},
+		}
+	}
+	if got := BuildRows([]github.PR{mk("c")}, "me", nil, "", nil, now)[0].Lane; got != LanePushed {
+		t.Errorf("approved@a, commented@head: lane %q, want pushed", got)
+	}
+	pr := mk("c")
+	pr.Reviews = []github.Review{{Author: "me", State: "APPROVED", CommitSHA: "a"}, {Author: "me", State: "APPROVED", CommitSHA: "c"}}
+	if got := BuildRows([]github.PR{pr}, "me", nil, "", nil, now)[0].Lane; got != LaneReady {
+		t.Errorf("approved@a then approved@head: lane %q, want ready", got)
 	}
 }

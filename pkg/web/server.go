@@ -148,9 +148,9 @@ var funcs = template.FuncMap{
 	"pushes": func(n int) string {
 		switch {
 		case n == 1:
-			return "1 push since"
+			return "1 commit since"
 		case n > 1:
-			return fmt.Sprintf("%d pushes since", n)
+			return fmt.Sprintf("%d commits since", n)
 		default:
 			return "updated since"
 		}

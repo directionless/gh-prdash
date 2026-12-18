@@ -23,7 +23,7 @@
 <td class="status">{{template "status" (claCell .CLA)}}</td>
 {{- end}}
 <td class="status">{{template "status" (ciCell .CI)}}</td>
-<td class="status">{{with .Reviews.Viewer}}{{if .State}}{{template "person" .}}{{if .Stale}}<br><span class="sub">{{pushes .PushesSince}}</span>{{end}}{{else}}<span class="dash">—</span>{{end}}{{end}}</td>
+<td class="status">{{with .Reviews.Viewer}}{{if .State}}{{template "person" .}}{{if .Stale}}<br><span class="sub">{{pushes .PushesSince}}</span>{{else if .Outdated}}<br><span class="sub">approval on an older commit</span>{{end}}{{else}}<span class="dash">—</span>{{end}}{{end}}</td>
 <td>{{range .Reviews.Others}}{{template "person" .}}{{else}}<span class="dash">—</span>{{end}}</td>
 <td class="status">{{with .Reviews.Copilot}}{{if .Verdict}}{{if .URL}}<a class="pill {{verdictClass .Verdict}}{{if .Stale}} stale{{end}}" href="{{.URL}}" title="copilot: {{verdictLabel .Verdict}}{{if .Stale}} (older commit){{end}}">{{verdictLabel .Verdict}}</a>{{else}}<span class="pill {{verdictClass .Verdict}}{{if .Stale}} stale{{end}}">{{verdictLabel .Verdict}}</span>{{end}}{{end}}{{if .LastFailed}}<span class="pill r" title="Copilot's latest review attempt failed">failed</span>{{end}}{{if not (or .Verdict .LastFailed)}}<span class="dash">—</span>{{end}}{{end}}</td>
 </tr>
@@ -37,7 +37,7 @@
 {{- end -}}
 
 {{- define "person" -}}
-{{if .URL}}<a class="pill {{stateClass .State}}{{if .Stale}} stale{{end}}" href="{{.URL}}" title="{{.Login}}: {{stateLabel .State}}">{{.Login}} {{stateLabel .State}}</a>{{else}}<span class="pill {{stateClass .State}}{{if .Stale}} stale{{end}}" title="{{.Login}}: {{stateLabel .State}}">{{.Login}} {{stateLabel .State}}</span>{{end}}
+{{if .URL}}<a class="pill {{stateClass .State}}{{if .Outdated}} stale{{end}}" href="{{.URL}}" title="{{.Login}}: {{stateLabel .State}}">{{.Login}} {{stateLabel .State}}</a>{{else}}<span class="pill {{stateClass .State}}{{if .Outdated}} stale{{end}}" title="{{.Login}}: {{stateLabel .State}}">{{.Login}} {{stateLabel .State}}</span>{{end}}
 {{- end -}}
 <!doctype html>
 <html lang="en">

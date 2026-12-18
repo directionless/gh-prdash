@@ -26,6 +26,14 @@ type PersonReview struct {
 	Stale       bool // latest review of any kind is not on HeadSHA
 	PushesSince int  // commits after the reviewed SHA; -1 = unknown (SHA not in CommitSHAs, e.g. force-push)
 	URL         string
+	StateSHA    string // commit SHA of the review that set State
+	StateStale  bool   // StateSHA is not HeadSHA
+}
+
+// Outdated reports whether the pill should show as out of date: the person's
+// latest review is on an older commit, or their approval is.
+func (p PersonReview) Outdated() bool {
+	return p.Stale || (p.State == StateApproved && p.StateStale)
 }
 
 // CopilotReview is Copilot's standing on a PR.
@@ -91,7 +99,12 @@ func SummarizeReviews(pr github.PR, viewer, copilotLogin string, ignore []string
 		}
 		out.Others = append(out.Others, personReview(pr, rs))
 	}
-	slices.SortFunc(out.Others, func(a, b PersonReview) int { return strings.Compare(a.Login, b.Login) })
+	slices.SortFunc(out.Others, func(a, b PersonReview) int {
+		if c := strings.Compare(strings.ToLower(a.Login), strings.ToLower(b.Login)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Login, b.Login)
+	})
 
 	out.Copilot = copilotReview(pr, copilot)
 	return out
@@ -103,7 +116,7 @@ func personReview(pr github.PR, rs []github.Review) PersonReview {
 	p := PersonReview{Login: last.Author, URL: last.URL}
 	for i := len(rs) - 1; i >= 0; i-- {
 		if s := stateOf(rs[i].State); s != StateNone && s != StateCommented {
-			p.State, p.URL = s, rs[i].URL
+			p.State, p.URL, p.StateSHA = s, rs[i].URL, rs[i].CommitSHA
 			break
 		}
 	}
@@ -111,7 +124,7 @@ func personReview(pr github.PR, rs []github.Review) PersonReview {
 		for _, r := range rs {
 			if stateOf(r.State) == StateCommented {
 				p.State = StateCommented
-				p.URL = last.URL
+				p.URL, p.StateSHA = last.URL, last.CommitSHA
 				break
 			}
 		}
@@ -121,6 +134,7 @@ func personReview(pr github.PR, rs []github.Review) PersonReview {
 		p.PushesSince = len(pr.CommitSHAs) - 1 - i
 	}
 	p.Stale = last.CommitSHA != pr.HeadSHA
+	p.StateStale = p.State != StateNone && p.StateSHA != pr.HeadSHA
 	return p
 }
 

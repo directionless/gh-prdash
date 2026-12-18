@@ -140,3 +140,24 @@ func withBody(r github.Review, body string) github.Review {
 	r.Body = body
 	return r
 }
+
+func TestViewerStateSHA(t *testing.T) {
+	pr := prWith("c", []string{"a", "b", "c"}, rev("me", "APPROVED", "a"), rev("me", "COMMENTED", "c"))
+	got := SummarizeReviews(pr, "me", "copilot", nil).Viewer
+	if got.State != StateApproved || got.Stale || got.StateSHA != "a" || !got.StateStale {
+		t.Fatalf("got %+v", got)
+	}
+	pr = prWith("c", []string{"a", "b", "c"}, rev("me", "APPROVED", "a"), rev("me", "APPROVED", "c"))
+	got = SummarizeReviews(pr, "me", "copilot", nil).Viewer
+	if got.StateSHA != "c" || got.StateStale {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestOthersSortedCaseInsensitively(t *testing.T) {
+	pr := prWith("h", []string{"h"}, rev("Bob", "APPROVED", "h"), rev("alice", "APPROVED", "h"))
+	got := SummarizeReviews(pr, "me", "copilot", nil).Others
+	if len(got) != 2 || got[0].Login != "alice" || got[1].Login != "Bob" {
+		t.Fatalf("got %+v", got)
+	}
+}

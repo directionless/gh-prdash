@@ -49,7 +49,7 @@ func (l Lane) Title() string {
 func (l Lane) Hint() string {
 	switch l {
 	case LaneReady:
-		return "you + someone else approved, CI green"
+		return "approved per repo rules, CI green"
 	case LanePushed:
 		return "your review is on an older commit"
 	case LaneWaiting:
@@ -80,7 +80,7 @@ func chooseLane(pr github.PR, viewer string, rv Reviews, cla, ci Status) Lane {
 		return LaneMine
 	}
 	v := rv.Viewer
-	if v.State == StateApproved && !v.Stale && ci == StatusPass && cla != StatusFail {
+	if v.State == StateApproved && !v.StateStale && ci == StatusPass && cla != StatusFail {
 		switch pr.ReviewDecision {
 		case "APPROVED":
 			return LaneReady
@@ -90,7 +90,7 @@ func chooseLane(pr github.PR, viewer string, rv Reviews, cla, ci Status) Lane {
 			}
 		}
 	}
-	if v.State != StateNone && v.Stale {
+	if v.State != StateNone && v.Outdated() {
 		return LanePushed
 	}
 	switch v.State {
