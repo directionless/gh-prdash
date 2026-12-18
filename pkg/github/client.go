@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +21,8 @@ type Client struct {
 	endpoint string
 	token    string
 	hc       *http.Client
+
+	retryDelay time.Duration // wait before retrying a 502/503
 }
 
 // NewClient returns a Client. endpoint is normally
@@ -29,7 +31,7 @@ func NewClient(endpoint, token string, hc *http.Client) *Client {
 	if hc == nil {
 		hc = &http.Client{Timeout: 60 * time.Second}
 	}
-	return &Client{endpoint: endpoint, token: token, hc: hc}
+	return &Client{endpoint: endpoint, token: token, hc: hc, retryDelay: time.Second}
 }
 
 type gqlError struct {
@@ -41,34 +43,34 @@ type gqlResponse struct {
 	Errors []gqlError      `json:"errors"`
 }
 
+// maxErrText caps how much of a GitHub error body reaches an error message.
+const maxErrText = 200
+
 func (c *Client) do(ctx context.Context, query string, vars map[string]any, out any) error {
 	body, err := json.Marshal(map[string]any{"query": query, "variables": vars})
 	if err != nil {
 		return fmt.Errorf("encoding request: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
+	resp, err := c.post(ctx, body)
+	if err == nil && (resp.status == http.StatusBadGateway || resp.status == http.StatusServiceUnavailable) {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("calling GitHub: %w", ctx.Err())
+		case <-time.After(c.retryDelay):
+		}
+		resp, err = c.post(ctx, body)
+	}
 	if err != nil {
-		return fmt.Errorf("building request: %w", err)
+		return err
 	}
-	req.Header.Set("Authorization", "bearer "+c.token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.hc.Do(req)
-	if err != nil {
-		return fmt.Errorf("calling GitHub: %w", err)
+	if resp.status == http.StatusUnauthorized {
+		return fmt.Errorf("GitHub authentication failed (HTTP 401): check GH_TOKEN, GITHUB_TOKEN or `gh auth login`%s", errDetail(resp))
 	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
-	if err != nil {
-		return fmt.Errorf("reading GitHub response: %w", err)
-	}
-	if resp.StatusCode == http.StatusUnauthorized {
-		return errors.New("GitHub authentication failed (HTTP 401): check GH_TOKEN, GITHUB_TOKEN or `gh auth login`")
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GitHub returned HTTP %d", resp.StatusCode)
+	if resp.status != http.StatusOK {
+		return fmt.Errorf("GitHub returned HTTP %d%s", resp.status, errDetail(resp))
 	}
 	var r gqlResponse
-	if err := json.Unmarshal(raw, &r); err != nil {
+	if err := json.Unmarshal(resp.raw, &r); err != nil {
 		return fmt.Errorf("decoding GitHub response: %w", err)
 	}
 	if len(r.Errors) > 0 {
@@ -82,6 +84,65 @@ func (c *Client) do(ctx context.Context, query string, vars map[string]any, out 
 		return fmt.Errorf("decoding GitHub data: %w", err)
 	}
 	return nil
+}
+
+// reply is a fully read GitHub response.
+type reply struct {
+	status int
+	header http.Header
+	raw    []byte
+}
+
+// post sends one request and reads the (bounded) response body.
+func (c *Client) post(ctx context.Context, body []byte) (reply, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
+	if err != nil {
+		return reply{}, fmt.Errorf("building request: %w", err)
+	}
+	req.Header.Set("Authorization", "bearer "+c.token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return reply{}, fmt.Errorf("calling GitHub: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if err != nil {
+		return reply{}, fmt.Errorf("reading GitHub response: %w", err)
+	}
+	return reply{status: resp.StatusCode, header: resp.Header, raw: raw}, nil
+}
+
+// errDetail describes a non-200 response for an error message: the JSON
+// "message" (or the start of the body), truncated, plus when to retry. It
+// never includes request headers.
+func errDetail(resp reply) string {
+	raw := resp.raw
+	var m struct {
+		Message string `json:"message"`
+	}
+	text := ""
+	if json.Unmarshal(raw, &m) == nil {
+		text = strings.TrimSpace(m.Message)
+	}
+	if text == "" {
+		text = strings.TrimSpace(string(raw[:min(len(raw), maxErrText)]))
+	}
+	if r := []rune(text); len(r) > maxErrText {
+		text = string(r[:maxErrText]) + "..."
+	}
+	var out strings.Builder
+	if text != "" {
+		out.WriteString(": " + text)
+	}
+	if ra := resp.header.Get("Retry-After"); ra != "" {
+		out.WriteString(" (retry after " + ra + "s)")
+	} else if rs := resp.header.Get("X-RateLimit-Reset"); rs != "" {
+		if sec, err := strconv.ParseInt(rs, 10, 64); err == nil {
+			out.WriteString(" (rate limit reset " + time.Unix(sec, 0).Local().Format("15:04:05 MST") + ")")
+		}
+	}
+	return out.String()
 }
 
 // Viewer returns the login of the token's user.

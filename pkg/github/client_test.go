@@ -1,12 +1,14 @@
 package github
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -182,5 +184,74 @@ func TestFetchKeepsNewestCheckRun(t *testing.T) {
 	}
 	if got := prs[0].Checks; !slices.Equal(got, want) {
 		t.Errorf("Checks = %v, want %v", got, want)
+	}
+}
+
+// statusServer replies with the given statuses and bodies in turn (the last
+// repeats) and counts requests.
+func statusServer(t *testing.T, hdr http.Header, codes []int, bodies [][]byte) (*Client, *int) {
+	t.Helper()
+	n := new(int)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		i := min(*n, len(codes)-1)
+		*n++
+		for k, v := range hdr {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(codes[i])
+		_, _ = w.Write(bodies[i])
+	}))
+	t.Cleanup(srv.Close)
+	c := NewClient(srv.URL, "secret", srv.Client())
+	c.retryDelay = time.Millisecond
+	return c, n
+}
+
+func TestErrorIncludesMessageAndReset(t *testing.T) {
+	reset := time.Date(2026, 12, 18, 15, 0, 0, 0, time.UTC)
+	hdr := http.Header{"X-Ratelimit-Reset": {strconv.FormatInt(reset.Unix(), 10)}}
+	c, _ := statusServer(t, hdr, []int{403}, [][]byte{[]byte(`{"message":"API rate limit exceeded for user"}`)})
+	_, err := c.Viewer(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "HTTP 403") || !strings.Contains(err.Error(), "API rate limit exceeded for user") ||
+		!strings.Contains(err.Error(), "reset") || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestErrorRetryAfterAndBodyFallback(t *testing.T) {
+	c, _ := statusServer(t, http.Header{"Retry-After": {"30"}}, []int{429}, [][]byte{[]byte("  slow down please  \n")})
+	_, err := c.Viewer(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "slow down please") || !strings.Contains(err.Error(), "retry after 30s") {
+		t.Fatalf("err = %v", err)
+	}
+	long := strings.Repeat("x", 500)
+	c, _ = statusServer(t, nil, []int{403}, [][]byte{[]byte(`{"message":"` + long + `"}`)})
+	_, err = c.Viewer(t.Context())
+	if err == nil || strings.Contains(err.Error(), strings.Repeat("x", 201)) {
+		t.Fatalf("message not truncated: %v", err)
+	}
+}
+
+func TestRetriesOnceOn502(t *testing.T) {
+	ok := fixture(t, "viewer.json")
+	c, n := statusServer(t, nil, []int{502, 200}, [][]byte{[]byte("bad gateway"), ok})
+	got, err := c.Viewer(t.Context())
+	if err != nil || got != "octocat" || *n != 2 {
+		t.Fatalf("got %q, %v after %d requests", got, err, *n)
+	}
+	c, n = statusServer(t, nil, []int{502}, [][]byte{[]byte("bad gateway")})
+	_, err = c.Viewer(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "HTTP 502") || *n != 2 {
+		t.Fatalf("err = %v after %d requests, want error after 2", err, *n)
+	}
+}
+
+func TestRetryRespectsContext(t *testing.T) {
+	c, n := statusServer(t, nil, []int{503}, [][]byte{[]byte("busy")})
+	c.retryDelay = time.Minute
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := c.Viewer(ctx); err == nil || *n != 1 {
+		t.Fatalf("err = %v after %d requests", err, *n)
 	}
 }
