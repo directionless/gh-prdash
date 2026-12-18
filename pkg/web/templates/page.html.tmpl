@@ -1,0 +1,85 @@
+{{- define "table" -}}
+<table>
+<thead><tr>
+<th data-k="pr" data-type="num"><span>PR</span> <span class="arrow"></span></th>
+<th data-k="author" data-type="str"><span>author</span> <span class="arrow"></span></th>
+<th data-k="age" data-type="num"><span>age</span> <span class="arrow"></span></th>
+{{- if .HasCLA}}
+<th data-k="cla" data-type="num"><span>CLA</span> <span class="arrow"></span></th>
+{{- end}}
+<th data-k="ci" data-type="num"><span>CI</span> <span class="arrow"></span></th>
+<th data-k="you" data-type="num"><span>you</span> <span class="arrow"></span></th>
+<th data-k="others" data-type="num"><span>others</span> <span class="arrow"></span></th>
+<th data-k="copilot" data-type="num"><span>copilot</span> <span class="arrow"></span></th>
+</tr></thead>
+<tbody>
+{{- $has := .HasCLA}}
+{{- range .Rows}}
+<tr data-idx="{{.Idx}}" data-draft="{{.PR.IsDraft}}" data-sort-pr="{{.PR.Number}}" data-sort-author="{{lower .PR.Author}}" data-sort-age="{{.AgeDays}}" data-sort-cla="{{statusKey .CLA}}" data-sort-ci="{{statusKey .CI}}" data-sort-you="{{youKey .Reviews.Viewer.State}}" data-sort-others="{{len .Reviews.Others}}" data-sort-copilot="{{copilotKey .Reviews.Copilot.Verdict}}"{{if .PR.IsDraft}} class="draft"{{end}}>
+<td class="pr"><a href="{{.PR.URL}}" title="{{.PR.Title}}"><span class="repo">{{.PR.Repo}}</span>#{{.PR.Number}}</a> <a class="diff" href="{{.DiffURL}}" title="Files changed"><span class="add">+{{.PR.Additions}}</span> <span class="del">−{{.PR.Deletions}}</span></a>{{if .PR.IsDraft}} <span class="pill n">draft</span>{{end}}<span class="title" title="{{.PR.Title}}">{{.PR.Title}}</span></td>
+<td>{{.PR.Author}}</td>
+<td class="age{{if ge .AgeDays 14}} old{{end}}">{{age .AgeDays}}</td>
+{{- if $has}}
+<td class="status">{{template "status" (claCell .CLA)}}</td>
+{{- end}}
+<td class="status">{{template "status" (ciCell .CI)}}</td>
+<td class="status">{{with .Reviews.Viewer}}{{if .State}}{{template "person" .}}{{if .Stale}}<br><span class="sub">{{pushes .PushesSince}}</span>{{end}}{{else}}<span class="dash">—</span>{{end}}{{end}}</td>
+<td>{{range .Reviews.Others}}{{template "person" .}}{{else}}<span class="dash">—</span>{{end}}</td>
+<td class="status">{{with .Reviews.Copilot}}{{if .Verdict}}{{if .URL}}<a class="pill {{verdictClass .Verdict}}{{if .Stale}} stale{{end}}" href="{{.URL}}" title="copilot: {{verdictLabel .Verdict}}{{if .Stale}} (older commit){{end}}">{{verdictLabel .Verdict}}</a>{{else}}<span class="pill {{verdictClass .Verdict}}{{if .Stale}} stale{{end}}">{{verdictLabel .Verdict}}</span>{{end}}{{end}}{{if .LastFailed}}<span class="pill r" title="Copilot's latest review attempt failed">failed</span>{{end}}{{if not (or .Verdict .LastFailed)}}<span class="dash">—</span>{{end}}{{end}}</td>
+</tr>
+{{- end}}
+</tbody>
+</table>
+{{- end -}}
+
+{{- define "status" -}}
+{{if .Label}}<span class="pill {{.Class}}">{{.Icon}} {{.Label}}</span>{{else}}<span class="dash">—</span>{{end}}
+{{- end -}}
+
+{{- define "person" -}}
+{{if .URL}}<a class="pill {{stateClass .State}}{{if .Stale}} stale{{end}}" href="{{.URL}}" title="{{.Login}}: {{stateLabel .State}}">{{.Login}} {{stateLabel .State}}</a>{{else}}<span class="pill {{stateClass .State}}{{if .Stale}} stale{{end}}" title="{{.Login}}: {{stateLabel .State}}">{{.Login}} {{stateLabel .State}}</span>{{end}}
+{{- end -}}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{{- if not .Loaded}}
+<meta http-equiv="refresh" content="3">
+{{- end}}
+<title>prdash</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>prdash</h1>
+  <label><input type="checkbox" id="lanes" checked> swimlanes</label>
+  <label><input type="checkbox" id="drafts"> drafts</label>
+  <span class="spacer"></span>
+  <span class="muted">{{if .Viewer}}viewer: <b>{{.Viewer}}</b> · {{end}}{{if .Loaded}}refreshed {{.Refreshed}}{{else}}loading…{{end}}</span>
+  <form method="post" action="/refresh"><button type="submit" title="Refresh now">↻</button></form>
+</header>
+{{- if .Errors}}
+<div class="errors" role="alert">
+  <b>Some data could not be fetched:</b>
+  <ul>{{range .Errors}}<li>{{.}}</li>{{end}}</ul>
+</div>
+{{- end}}
+{{- if .Loaded}}
+<div id="lanes-view">
+{{- range .Lanes}}
+<section class="l-{{.Lane}}{{if eq .Lane "mine"}} collapsed{{end}}" data-lane="{{.Lane}}">
+<h2>{{.Lane.Title}}<span class="count">{{len .Rows}}</span>{{with .Lane.Hint}}<span class="hint">{{.}}</span>{{end}}</h2>
+{{template "table" .Table}}
+</section>
+{{- end}}
+</div>
+<div id="flat-view" hidden>
+{{template "table" .Flat}}
+</div>
+{{- else}}
+<p class="muted">Fetching pull requests…</p>
+{{- end}}
+</body>
+</html>

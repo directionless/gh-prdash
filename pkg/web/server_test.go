@@ -1,0 +1,207 @@
+package web
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/directionless/osquery-review-dashboard/pkg/config"
+	"github.com/directionless/osquery-review-dashboard/pkg/github"
+)
+
+// fetch drives h and returns the status, headers and body.
+func fetch(t *testing.T, h http.Handler, method, path string) (int, http.Header, string) {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, path, nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	res := rec.Result()
+	defer res.Body.Close()
+	b, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.StatusCode, res.Header, string(b)
+}
+
+// pageFor serves a store seeded with prs from one repo o/r, viewer "me".
+func pageFor(t *testing.T, cfg *config.Config, errs map[string]error, prs ...github.PR) (http.Handler, *fakeFetcher) {
+	t.Helper()
+	f := &fakeFetcher{viewer: "me"}
+	f.set(errs, map[string][]github.PR{"o/r": prs})
+	s := NewStore(cfg, f, fixedNow)
+	s.Refresh(context.Background())
+	return Handler(s, slog.New(slog.DiscardHandler)), f
+}
+
+func oneRepoCfg() *config.Config {
+	return &config.Config{Repos: []config.Repo{{Owner: "o", Name: "r"}}, CopilotLogin: "copilot", RefreshEvery: 3600e9}
+}
+
+func wpr(n int, author string) github.PR {
+	p := pr("o/r", n, author)
+	p.URL = "https://github.com/o/r/pull/" + itoa(n)
+	p.HeadSHA = "c3"
+	p.CommitSHAs = []string{"c1", "c2", "c3"}
+	return p
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+func getPage(t *testing.T, h http.Handler) string {
+	t.Helper()
+	code, _, body := fetch(t, h, http.MethodGet, "/")
+	if code != http.StatusOK {
+		t.Fatalf("GET / = %d", code)
+	}
+	return body
+}
+
+func TestPageEscapesHostileTitle(t *testing.T) {
+	p := wpr(1, "<b>x</b>")
+	p.Title = `<script>alert(1)</script>"><img src=x onerror=y>`
+	h, _ := pageFor(t, oneRepoCfg(), nil, p)
+	body := getPage(t, h)
+	if !strings.Contains(body, "&lt;script&gt;") {
+		t.Error("escaped title missing")
+	}
+	for _, bad := range []string{"<script>alert", "<img src=x", "<b>x</b>"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("body contains raw %q", bad)
+		}
+	}
+}
+
+func TestPageLanesAndFlat(t *testing.T) {
+	newPR := wpr(1, "x")
+	pushed := wpr(2, "y")
+	pushed.Reviews = []github.Review{{Author: "me", State: "COMMENTED", CommitSHA: "c1"}}
+	mine := wpr(3, "me")
+	h, _ := pageFor(t, oneRepoCfg(), nil, newPR, pushed, mine)
+	body := getPage(t, h)
+
+	secs := regexp.MustCompile(`<section class="l-(\w+)`).FindAllStringSubmatch(body, -1)
+	var got []string
+	for _, m := range secs {
+		got = append(got, m[1])
+	}
+	if strings.Join(got, ",") != "pushed,new,mine" {
+		t.Fatalf("sections = %v", got)
+	}
+	if !strings.Contains(body, `class="l-mine collapsed"`) {
+		t.Error("mine lane not collapsed by default")
+	}
+	_, flat, ok := strings.Cut(body, `id="flat-view"`)
+	if !ok {
+		t.Fatal("no flat-view")
+	}
+	for n, want := range map[int]int{1: 1, 2: 1, 3: 0} {
+		link := `href="https://github.com/o/r/pull/` + itoa(n) + `"`
+		if c := strings.Count(flat, link); c != want {
+			t.Errorf("flat has PR %d %d times, want %d", n, c, want)
+		}
+	}
+}
+
+func TestPageLinks(t *testing.T) {
+	p := wpr(7, "x")
+	p.Additions, p.Deletions = 12, 3
+	h, _ := pageFor(t, oneRepoCfg(), nil, p)
+	body := getPage(t, h)
+	for _, want := range []string{
+		`href="https://github.com/o/r/pull/7"`,
+		`href="https://github.com/o/r/pull/7/files"`,
+		"+12", "−3",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
+
+func TestPageStaleAndErrors(t *testing.T) {
+	a := wpr(1, "x")
+	a.Reviews = []github.Review{{Author: "me", State: "APPROVED", CommitSHA: "c1"}}
+	b := wpr(2, "y")
+	b.Reviews = []github.Review{{Author: "me", State: "APPROVED", CommitSHA: "gone"}}
+	h, _ := pageFor(t, oneRepoCfg(), map[string]error{"o/other": io.ErrUnexpectedEOF}, a, b)
+	body := getPage(t, h)
+	if !strings.Contains(body, "2 pushes since") {
+		t.Error("missing 2 pushes since")
+	}
+	if !strings.Contains(body, "updated since") {
+		t.Error("missing updated since")
+	}
+
+	f := &fakeFetcher{viewer: "me"}
+	f.set(map[string]error{"o/r": io.ErrUnexpectedEOF}, nil)
+	s := NewStore(oneRepoCfg(), f, fixedNow)
+	s.Refresh(context.Background())
+	body = getPage(t, Handler(s, slog.New(slog.DiscardHandler)))
+	if !strings.Contains(body, "o/r: unexpected EOF") {
+		t.Error("error banner missing")
+	}
+}
+
+func TestPageLoading(t *testing.T) {
+	s := NewStore(oneRepoCfg(), &fakeFetcher{}, fixedNow)
+	body := getPage(t, Handler(s, slog.New(slog.DiscardHandler)))
+	if !strings.Contains(body, "loading") {
+		t.Error("no loading state")
+	}
+}
+
+func TestPageNoCLAColumn(t *testing.T) {
+	h, _ := pageFor(t, oneRepoCfg(), nil, wpr(1, "x"))
+	if strings.Contains(getPage(t, h), ">CLA<") {
+		t.Error("CLA header present without cla_check")
+	}
+	cfg := oneRepoCfg()
+	cfg.Repos[0].CLACheck = regexp.MustCompile("cla")
+	h, _ = pageFor(t, cfg, nil, wpr(1, "x"))
+	if !strings.Contains(getPage(t, h), ">CLA<") {
+		t.Error("CLA header missing with cla_check")
+	}
+}
+
+func TestPageCSP(t *testing.T) {
+	h, _ := pageFor(t, oneRepoCfg(), nil, wpr(1, "x"))
+	_, hdr, _ := fetch(t, h, http.MethodGet, "/")
+	want := "default-src 'self'; style-src 'self'; script-src 'self'"
+	if got := hdr.Get("Content-Security-Policy"); got != want {
+		t.Errorf("CSP = %q", got)
+	}
+}
+
+func TestRefreshRedirects(t *testing.T) {
+	h, f := pageFor(t, oneRepoCfg(), nil, wpr(1, "x"))
+	f.set(nil, map[string][]github.PR{"o/r": {wpr(1, "x"), wpr(2, "y")}})
+	code, hdr, _ := fetch(t, h, http.MethodPost, "/refresh")
+	if code != http.StatusSeeOther || hdr.Get("Location") != "/" {
+		t.Fatalf("POST /refresh = %d %q", code, hdr.Get("Location"))
+	}
+	if !strings.Contains(getPage(t, h), "pull/2") {
+		t.Error("refresh did not refetch")
+	}
+	if code, _, _ := fetch(t, h, http.MethodGet, "/refresh"); code != http.StatusMethodNotAllowed {
+		t.Errorf("GET /refresh = %d", code)
+	}
+}
+
+func TestStaticAndHealth(t *testing.T) {
+	h, _ := pageFor(t, oneRepoCfg(), nil)
+	for _, p := range []string{"/healthz", "/static/app.js", "/static/app.css"} {
+		if code, _, _ := fetch(t, h, http.MethodGet, p); code != http.StatusOK {
+			t.Errorf("GET %s = %d", p, code)
+		}
+	}
+	if code, _, _ := fetch(t, h, http.MethodGet, "/nope"); code != http.StatusNotFound {
+		t.Errorf("GET /nope = %d", code)
+	}
+}
