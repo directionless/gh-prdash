@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs before every push: the slower checks. Install once per clone with
+# `make hooks`. The vulnerability scan needs the network.
+exec make test vuln

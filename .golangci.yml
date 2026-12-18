@@ -1,0 +1,101 @@
+# golangci-lint configuration. `make lint` runs it with the version pinned in
+# the Makefile; CI installs that same version. The linter choices follow
+# kolide/launcher's, plus gosec, nolintlint and depguard. After editing, run
+# `golangci-lint config verify`.
+version: "2"
+
+linters:
+  # standard: errcheck, govet, ineffassign, staticcheck, unused.
+  default: standard
+  enable:
+    - bodyclose     # HTTP response bodies are closed
+    - containedctx  # no context.Context stored in structs
+    - depguard      # only approved modules (below)
+    - exhaustive    # switches over enums cover every value
+    - forbidigo     # banned calls (below)
+    - gosec         # security problems; not in tests (below)
+    - misspell
+    - nakedret
+    - nolintlint    # every //nolint names its linter and says why
+    - noctx         # HTTP requests carry a context
+    - perfsprint
+    - predeclared   # no shadowing of len, new, ...
+    - revive
+    - sloglint
+    - unconvert
+    - usetesting    # t.TempDir, t.Context, ... in tests
+  settings:
+    depguard:
+      rules:
+        # Only these modules may be imported. Adding one needs the owner's OK
+        # first (see the go-projects notes): add it here in the same change.
+        main:
+          list-mode: strict
+          # ADAPT: exactly this project's approved dependencies.
+          allow:
+            - $gostd
+            - github.com/directionless/osquery-review-dashboard
+            - github.com/prometheus/common
+    forbidigo:
+      forbid:
+        # ADAPT: add calls this project bans.
+        - pattern: ^(fmt\.Print(f|ln)?|print|println)$
+          msg: log with log/slog, or write to an io.Writer you were given
+    errcheck:
+      exclude-functions:
+        # A response the client has stopped reading, or a full terminal:
+        # nothing useful to do with the error.
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - (net/http.ResponseWriter).Write
+        # Closing a body that was only read.
+        - (io.ReadCloser).Close
+    exhaustive:
+      # A default case handles the rest on purpose (and numModes-style
+      # sentinels, which aren't values).
+      default-signifies-exhaustive: true
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      rules:
+        - name: superfluous-else
+          arguments: [preserveScope]
+        - name: package-comments
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: error-return
+        - name: errorf
+        - name: unreachable-code
+        - name: early-return
+        - name: confusing-naming
+        - name: defer
+    sloglint:
+      kv-only: true          # "key", value pairs, not slog.Attr
+      static-msg: true       # the message is a constant; data goes in keys
+      key-naming-case: snake
+    staticcheck:
+      checks:
+        - all
+        - -ST1003 # identifier naming
+        - -ST1005 # error string formatting
+        - -QF1001 # De Morgan's law
+  exclusions:
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      # Tests aren't attack surface: temp-file permissions and test-data
+      # conversions there are noise.
+      - path: _test\.go
+        linters: [gosec]
+      # Sprintf is clearer than concatenation or strconv for these.
+      - linters: [perfsprint]
+        text: "fmt.Sprint(f)? can be replaced with (string concatenation|faster)"
+
+formatters:
+  enable:
+    - gofmt

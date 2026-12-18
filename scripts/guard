@@ -1,0 +1,37 @@
+#!/bin/sh
+# Guardrails against what can't be taken back once it's pushed to a public
+# repo. Run by `make guard`: on every commit through .githooks/pre-commit, and
+# in CI.
+#
+# Checks the git index, which is what the next commit will contain (at
+# pre-commit) or the checkout (in CI), so unstaged edits don't matter.
+set -u
+cd "$(git rev-parse --show-toplevel)" || exit 1
+fail=0
+self=':(exclude)scripts/guard'
+
+# GitHub tokens (classic, fine-grained and app tokens): they come from gh or
+# GH_TOKEN, never git.
+if git grep --cached -nE 'gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}' -- . "$self"; then
+	echo "guard: GitHub token above; tokens come from gh or GH_TOKEN, never git" >&2
+	fail=1
+fi
+
+# Home directory paths: local paths belong in config.yaml, not tracked files.
+if git grep --cached -nE '/(Users|home)/[A-Za-z]' -- . "$self"; then
+	echo "guard: home directory path above; local paths belong in config.json (gitignored)" >&2
+	fail=1
+fi
+
+# Files over 1 MB: photos, samples and built binaries stay out of git.
+big=$(git ls-files -s |
+	awk -F '\t' '{ split($1, a, " "); print a[2] " " $2 }' |
+	git cat-file --batch-check='%(objectsize) %(rest)' |
+	awk '$1 > 1048576')
+if [ -n "$big" ]; then
+	echo "$big"
+	echo "guard: files over 1 MB above (size in bytes, path)" >&2
+	fail=1
+fi
+
+exit $fail
