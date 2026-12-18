@@ -1,6 +1,6 @@
 /prdash
 dist/
 # The real config, with local values. Never tracked.
-config.json
+/config.json
 # Controller scratch: plans, briefs and reports.
 .superpowers/

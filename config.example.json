@@ -1,0 +1,9 @@
+{
+  "repos": [
+    {"repo": "osquery/osquery", "cla_check": "^EasyCLA$"}
+  ],
+  "copilot_login": "copilot-pull-request-reviewer",
+  "ignore_logins": ["dependabot"],
+  "listen": "127.0.0.1:8765",
+  "refresh_minutes": 5
+}
