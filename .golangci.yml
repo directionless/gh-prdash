@@ -31,14 +31,12 @@ linters:
         # first (see the go-projects notes): add it here in the same change.
         main:
           list-mode: strict
-          # ADAPT: exactly this project's approved dependencies.
           allow:
             - $gostd
             - github.com/directionless/osquery-review-dashboard
             - github.com/prometheus/common
     forbidigo:
       forbid:
-        # ADAPT: add calls this project bans.
         - pattern: ^(fmt\.Print(f|ln)?|print|println)$
           msg: log with log/slog, or write to an io.Writer you were given
     errcheck:

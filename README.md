@@ -8,6 +8,16 @@ make build && ./prdash -config ~/.config/prdash/config.json
 
 The design is in [docs/](docs/); start with the spec there. `make check` runs lint, workflow checks, the guard, tests and govulncheck.
 
+## Config
+
+The config is JSON, read from `-config FILE`, else `$XDG_CONFIG_HOME/prdash/config.json`, else `~/.config/prdash/config.json`. `config.example.json` is a starting point, and `prdash -check-config` validates a file. Unknown fields are rejected.
+
+- `repos` (required): the repositories to watch. Each entry has `repo` as `owner/name` (listed once, case-insensitively) and an optional `cla_check`. `cla_check` is a Go regular expression matched against check run and commit status names. Matching checks feed the CLA column, and a failing one keeps a PR out of the Ready lane. They are left out of the CI roll-up. For osquery it is `^EasyCLA$`. Leave it out for a repo with no CLA.
+- `copilot_login`: the login of the Copilot reviewer, whose reviews get their own column. Default `copilot-pull-request-reviewer`.
+- `ignore_logins`: reviewers to leave out of the "others" list, for example bots that review as users.
+- `listen`: the address to serve on. It must be loopback (`127.0.0.1`, `::1` or `localhost`). Default `127.0.0.1:8765`.
+- `refresh_minutes`: how often to refetch from GitHub, at least 1. Default 5.
+
 ## Trying it for real
 
 Automated tests use fakes, so check against live GitHub once:
@@ -22,3 +32,9 @@ Automated tests use fakes, so check against live GitHub once:
 8. `curl -H 'Host: evil.example:8765' http://127.0.0.1:8765/` returns 421, and Ctrl-C exits cleanly.
 
 Note anything surprising here under "Known gaps".
+
+## Known gaps
+
+- Not yet tested against live GitHub: the fixtures are hand-written to match the GraphQL query. The checklist above is how to find out.
+- Each PR's commits, reviews and checks are read 100 at a time without paging, so a PR with more than 100 of any of them is only partly shown.
+- It is a standalone command, not a `gh` extension yet.

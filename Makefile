@@ -4,11 +4,10 @@
 # it, the commit, and "-dirty" with uncommitted changes. The release workflow
 # sets it to the tag being released. "dev" before the first commit.
 VERSION ?= $(or $(shell git describe --tags --always --dirty 2>/dev/null),dev)
-# The commit, for -version and the revision label on service_build_info.
+# The commit, for -version.
 REVISION ?= $(shell git rev-parse --verify --quiet HEAD)
 
 # The platforms `make dist` builds, as GOOS/GOARCH.
-# ADAPT: the platforms this project ships.
 PLATFORMS := linux/amd64 linux/arm64 darwin/arm64
 
 BINARY := prdash
