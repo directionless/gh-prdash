@@ -1,4 +1,4 @@
-module github.com/directionless/osquery-review-dashboard
+module github.com/directionless/gh-prdash
 
 go 1.27.5
 

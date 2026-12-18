@@ -1,4 +1,7 @@
 /prdash
+/gh-prdash
+# Personal 1Password references (op run --env-file). See op.env.example.
+/op.env
 dist/
 # The real config, with local values. Never tracked.
 /config.json

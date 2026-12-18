@@ -33,7 +33,7 @@ linters:
           list-mode: strict
           allow:
             - $gostd
-            - github.com/directionless/osquery-review-dashboard
+            - github.com/directionless/gh-prdash
             - github.com/prometheus/common
     forbidigo:
       forbid:

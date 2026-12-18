@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/directionless/osquery-review-dashboard/pkg/config"
+	"github.com/directionless/gh-prdash/pkg/config"
 )
 
 const ghost = "ghost"

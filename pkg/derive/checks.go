@@ -3,7 +3,7 @@ package derive
 import (
 	"regexp"
 
-	"github.com/directionless/osquery-review-dashboard/pkg/github"
+	"github.com/directionless/gh-prdash/pkg/github"
 )
 
 // Status is a rolled-up check result.

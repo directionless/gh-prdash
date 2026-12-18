@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/directionless/osquery-review-dashboard/pkg/config"
-	"github.com/directionless/osquery-review-dashboard/pkg/derive"
-	"github.com/directionless/osquery-review-dashboard/pkg/github"
+	"github.com/directionless/gh-prdash/pkg/config"
+	"github.com/directionless/gh-prdash/pkg/derive"
+	"github.com/directionless/gh-prdash/pkg/github"
 )
 
 const refreshTimeout = 60 * time.Second

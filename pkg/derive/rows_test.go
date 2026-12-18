@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/directionless/osquery-review-dashboard/pkg/config"
-	"github.com/directionless/osquery-review-dashboard/pkg/github"
+	"github.com/directionless/gh-prdash/pkg/config"
+	"github.com/directionless/gh-prdash/pkg/github"
 )
 
 func TestChooseLane(t *testing.T) {

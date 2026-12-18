@@ -1,4 +1,4 @@
-# Build, test and release prdash. `make help` lists the targets.
+# Build, test and release gh-prdash (prdash). `make help` lists the targets.
 
 # The version baked into the binary: the nearest tag, how many commits past
 # it, the commit, and "-dirty" with uncommitted changes. The release workflow
@@ -10,8 +10,8 @@ REVISION ?= $(shell git rev-parse --verify --quiet HEAD)
 # The platforms `make dist` builds, as GOOS/GOARCH.
 PLATFORMS := linux/amd64 linux/arm64 darwin/arm64
 
-BINARY := prdash
-PKG    := ./cmd/prdash
+BINARY := gh-prdash
+PKG    := ./cmd/gh-prdash
 DIST   := dist
 
 VERSION_PKG := github.com/prometheus/common/version
@@ -94,7 +94,7 @@ dist:
 	rm -rf ./$(DIST)
 	@set -e; for p in $(PLATFORMS); do \
 		os=$${p%/*}; arch=$${p#*/}; \
-		name=$(BINARY)_$(VERSION)_$${os}_$${arch}; \
+		name=$(BINARY)_$(VERSION)_$${os}-$${arch}; \
 		echo "building $$name"; \
 		GOOS=$$os GOARCH=$$arch $(GOBUILD) -o $(DIST)/$$name $(PKG); \
 	done

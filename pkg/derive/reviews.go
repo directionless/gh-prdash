@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/directionless/osquery-review-dashboard/pkg/github"
+	"github.com/directionless/gh-prdash/pkg/github"
 )
 
 // ReviewState is one person's standing on a PR.

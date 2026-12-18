@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/directionless/osquery-review-dashboard/pkg/config"
-	"github.com/directionless/osquery-review-dashboard/pkg/github"
+	"github.com/directionless/gh-prdash/pkg/config"
+	"github.com/directionless/gh-prdash/pkg/github"
 )
 
 // fetch drives h and returns the status, headers and body.

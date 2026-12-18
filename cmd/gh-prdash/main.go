@@ -17,11 +17,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/directionless/osquery-review-dashboard/pkg/buildinfo"
-	"github.com/directionless/osquery-review-dashboard/pkg/config"
-	"github.com/directionless/osquery-review-dashboard/pkg/debuglog"
-	"github.com/directionless/osquery-review-dashboard/pkg/github"
-	"github.com/directionless/osquery-review-dashboard/pkg/web"
+	"github.com/directionless/gh-prdash/pkg/buildinfo"
+	"github.com/directionless/gh-prdash/pkg/config"
+	"github.com/directionless/gh-prdash/pkg/debuglog"
+	"github.com/directionless/gh-prdash/pkg/github"
+	"github.com/directionless/gh-prdash/pkg/web"
 )
 
 const name = "prdash"

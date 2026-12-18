@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/directionless/osquery-review-dashboard/pkg/github"
+	"github.com/directionless/gh-prdash/pkg/github"
 )
 
 const (

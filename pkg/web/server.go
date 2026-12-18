@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/directionless/osquery-review-dashboard/pkg/derive"
+	"github.com/directionless/gh-prdash/pkg/derive"
 )
 
 //go:embed templates static
