@@ -46,6 +46,10 @@ func TestGuardPost(t *testing.T) {
 		{"same-site", map[string]string{"Sec-Fetch-Site": "same-site"}, http.StatusForbidden},
 		{"foreign origin", map[string]string{"Origin": "http://evil.example"}, http.StatusForbidden},
 		{"own origin", map[string]string{"Origin": "http://127.0.0.1:8765"}, http.StatusNoContent},
+		{"origin with extra port digit", map[string]string{"Origin": "http://127.0.0.1:87650"}, http.StatusForbidden},
+		{"origin with host suffix", map[string]string{"Origin": "http://127.0.0.1:8765.evil.com"}, http.StatusForbidden},
+		{"origin with trailing slash", map[string]string{"Origin": "http://localhost:8765/"}, http.StatusForbidden},
+		{"https origin", map[string]string{"Origin": "https://127.0.0.1:8765"}, http.StatusForbidden},
 		{"localhost origin", map[string]string{"Origin": "http://localhost:8765"}, http.StatusNoContent},
 	}
 	for _, tt := range tests {
