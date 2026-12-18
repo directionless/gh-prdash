@@ -13,8 +13,8 @@
         {"author":{"login":"bob","__typename":"User"},"state":"CHANGES_REQUESTED","body":"Please fix","url":"https://github.com/o/r/pull/101#pullrequestreview-3","submittedAt":"2026-12-02T09:00:00Z","commit":{"oid":"sha2"}}
       ]},
       "lastCommit":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[
-        {"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","conclusion":null},
-        {"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"SUCCESS"},
+        {"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","conclusion":null,"startedAt":"2026-12-01T10:10:00Z","checkSuite":{"workflowRun":{"workflow":{"name":"CI"}}}},
+        {"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-01T10:10:00Z","checkSuite":null},
         {"__typename":"StatusContext","context":"EasyCLA","state":"FAILURE"}
       ]}}}}]}
     },
