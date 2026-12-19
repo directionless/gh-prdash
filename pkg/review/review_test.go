@@ -45,12 +45,33 @@ type fakeStore struct {
 	pushes  int
 	pushErr error
 	ahead   int // unpushed commits
+	locked  bool
+	lockErr error
 }
 
-func (s *fakeStore) Sync(context.Context) error         { return nil }
+func (s *fakeStore) Lock(context.Context, time.Duration) (func(), error) {
+	if s.lockErr != nil {
+		return nil, s.lockErr
+	}
+	if s.locked {
+		panic("store lock taken twice")
+	}
+	s.locked = true
+	return func() { s.locked = false }, nil
+}
+
+// mustHoldLock panics when the store is used outside its lock.
+func (s *fakeStore) mustHoldLock() {
+	if !s.locked {
+		panic("store used without its lock")
+	}
+}
+
+func (s *fakeStore) Sync(context.Context) error         { s.mustHoldLock(); return nil }
 func (s *fakeStore) Root() string                       { return s.root }
 func (s *fakeStore) Ahead(context.Context) (int, error) { return s.ahead, nil }
 func (s *fakeStore) Push(context.Context) error {
+	s.mustHoldLock()
 	s.pushes++
 	if s.pushErr == nil {
 		s.ahead = 0
@@ -58,6 +79,7 @@ func (s *fakeStore) Push(context.Context) error {
 	return s.pushErr
 }
 func (s *fakeStore) Commit(_ context.Context, rel string, data []byte, msg string) error {
+	s.mustHoldLock()
 	s.commits = append(s.commits, commit{rel, msg, string(data)})
 	s.ahead++
 	return nil
@@ -247,5 +269,14 @@ func TestRunRejectsBeforeWork(t *testing.T) {
 	}
 	if _, err := Run(t.Context(), e.d, key, personas(), []engine.Engine{eng}, Options{}); err == nil || e.repos.prepared != 0 {
 		t.Fatalf("closed PR: %v", err)
+	}
+}
+
+func TestRunStoreBusy(t *testing.T) {
+	e := newEnv(t, good)
+	e.store.lockErr = gitx.ErrBusy
+	_, err := Run(t.Context(), e.d, key, personas(), []engine.Engine{eng}, Options{})
+	if !errors.Is(err, gitx.ErrBusy) || e.repos.prepared != 0 {
+		t.Fatalf("err %v prepared %d", err, e.repos.prepared)
 	}
 }

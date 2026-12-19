@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -71,5 +72,18 @@ func TestStoreSourceSyncError(t *testing.T) {
 	src := storeSource{store: gitx.Store{Dir: filepath.Join(t.TempDir(), "store"), URL: filepath.Join(t.TempDir(), "nope.git")}}
 	if _, _, err := src.Load(t.Context()); err == nil {
 		t.Fatal("want a sync error")
+	}
+}
+
+func TestStoreSourceBusy(t *testing.T) {
+	gitEnv(t)
+	st := gitx.Store{Dir: filepath.Join(t.TempDir(), "store"), URL: filepath.Join(t.TempDir(), "unused.git")}
+	unlock, err := st.Lock(t.Context(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if _, _, err := (storeSource{store: st}).Load(t.Context()); !errors.Is(err, gitx.ErrBusy) {
+		t.Fatalf("err %v, want store busy", err)
 	}
 }

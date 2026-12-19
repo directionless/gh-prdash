@@ -1,10 +1,12 @@
 package gitx
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func gitEnv(t *testing.T) {
@@ -171,4 +173,85 @@ func TestStoreAhead(t *testing.T) {
 		}
 	}
 	ahead(2)
+}
+
+// failCommits makes every commit in the clone at dir fail, with a pre-commit
+// hook that exits 1.
+func failCommits(t *testing.T, dir string) {
+	t.Helper()
+	hooks := t.TempDir()
+	if err := os.WriteFile(filepath.Join(hooks, "pre-commit"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, dir, "config", "core.hooksPath", hooks)
+}
+
+func TestStoreCommitFailureLeavesClean(t *testing.T) {
+	remote := bareRemote(t)
+	s := Store{Dir: filepath.Join(t.TempDir(), "s"), URL: remote}
+	if err := s.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Commit(t.Context(), "r/kept.md", []byte("v1"), "add kept"); err != nil {
+		t.Fatal(err)
+	}
+	failCommits(t, s.Dir)
+
+	if err := s.Commit(t.Context(), "r/new/x.md", []byte("x"), "add x"); err == nil {
+		t.Fatal("want commit error")
+	}
+	if _, err := os.Stat(filepath.Join(s.Dir, "r", "new", "x.md")); !os.IsNotExist(err) {
+		t.Fatalf("new file left behind: %v", err)
+	}
+	if err := s.Commit(t.Context(), "r/kept.md", []byte("v2"), "change kept"); err == nil {
+		t.Fatal("want commit error")
+	}
+	if b, err := os.ReadFile(filepath.Join(s.Dir, "r", "kept.md")); err != nil || string(b) != "v1" {
+		t.Fatalf("existing file not restored: %q, %v", b, err)
+	}
+	if dirty, err := s.Dirty(t.Context()); err != nil || dirty {
+		t.Fatalf("clone dirty after failed commits: %v, %v", dirty, err)
+	}
+}
+
+func TestStoreCommitFailureFirstCommit(t *testing.T) {
+	remote := bareRemote(t)
+	s := Store{Dir: filepath.Join(t.TempDir(), "s"), URL: remote}
+	if err := s.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	failCommits(t, s.Dir)
+	if err := s.Commit(t.Context(), "x.md", []byte("x"), "add x"); err == nil {
+		t.Fatal("want commit error")
+	}
+	if dirty, err := s.Dirty(t.Context()); err != nil || dirty {
+		t.Fatalf("clone dirty after failed first commit: %v, %v", dirty, err)
+	}
+}
+
+func TestStoreLock(t *testing.T) {
+	s := Store{Dir: filepath.Join(t.TempDir(), "a", "store")}
+	unlock, err := s.Lock(t.Context(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.Dir + ".lock"); err != nil {
+		t.Fatalf("lock file not next to the clone: %v", err)
+	}
+	if _, err := s.Lock(t.Context(), 0); !errors.Is(err, ErrBusy) {
+		t.Fatalf("second lock: %v, want ErrBusy", err)
+	}
+	start := time.Now()
+	if _, err := s.Lock(t.Context(), 150*time.Millisecond); !errors.Is(err, ErrBusy) || time.Since(start) < 150*time.Millisecond {
+		t.Fatalf("waited lock: %v after %s, want ErrBusy after the wait", err, time.Since(start))
+	}
+	time.AfterFunc(100*time.Millisecond, unlock)
+	unlock2, err := s.Lock(t.Context(), 5*time.Second)
+	if err != nil {
+		t.Fatalf("lock after release: %v", err)
+	}
+	unlock2()
+	if _, err := os.Stat(s.Dir); !os.IsNotExist(err) {
+		t.Fatalf("Lock created the clone directory: %v", err)
+	}
 }

@@ -26,6 +26,8 @@ type Deps struct {
 		Throwaway(ctx context.Context, pr gitx.PRRef, parent string) (string, func(), error)
 	}
 	Store interface {
+		// Lock takes the lock shared with the dashboard, waiting up to wait.
+		Lock(ctx context.Context, wait time.Duration) (unlock func(), err error)
 		Sync(ctx context.Context) error
 		Commit(ctx context.Context, rel string, data []byte, msg string) error
 		Push(ctx context.Context) error
@@ -59,6 +61,20 @@ const (
 	StatusSkipped = "skipped"
 	StatusFailed  = "failed"
 )
+
+// storeLockWait is how long a run waits for the dashboard to release the
+// store lock.
+const storeLockWait = 30 * time.Second
+
+// locked runs f holding the store lock.
+func locked(ctx context.Context, d Deps, f func() error) error {
+	unlock, err := d.Store.Lock(ctx, storeLockWait)
+	if err != nil {
+		return fmt.Errorf("lock review store: %w", err)
+	}
+	defer unlock()
+	return f()
+}
 
 func shortSHA(s string) string {
 	if len(s) > 8 {
@@ -111,10 +127,6 @@ func Run(ctx context.Context, d Deps, key reviews.PRKey, personas []persona.Pers
 	if meta.State != "OPEN" {
 		return nil, fmt.Errorf("%s/%s#%d is %s, not open", key.Owner, key.Repo, key.Number, meta.State)
 	}
-	if err := d.Store.Sync(ctx); err != nil {
-		return nil, fmt.Errorf("sync review store: %w", err)
-	}
-
 	// Decide every pair before any work, so a run with nothing to review
 	// fetches nothing.
 	type pair struct {
@@ -124,14 +136,23 @@ func Run(ctx context.Context, d Deps, key reviews.PRKey, personas []persona.Pers
 	}
 	var pairs []pair
 	work := false
-	for _, p := range ps {
-		for _, e := range es {
-			r := existing(d, key, meta.HeadSHA, p, e, o.Force)
-			pairs = append(pairs, pair{p: p, e: e, done: r})
-			if r == nil {
-				work = true
+	err = locked(ctx, d, func() error {
+		if err := d.Store.Sync(ctx); err != nil {
+			return fmt.Errorf("sync review store: %w", err)
+		}
+		for _, p := range ps {
+			for _, e := range es {
+				r := existing(d, key, meta.HeadSHA, p, e, o.Force)
+				pairs = append(pairs, pair{p: p, e: e, done: r})
+				if r == nil {
+					work = true
+				}
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	ref := gitx.PRRef{
@@ -190,17 +211,19 @@ func existing(d Deps, key reviews.PRKey, head string, p persona.Persona, e engin
 // pushAhead pushes when the clone has commits the remote lacks: this run's,
 // or ones an earlier run committed but failed to push.
 func pushAhead(ctx context.Context, d Deps) error {
-	n, err := d.Store.Ahead(ctx)
-	if err != nil {
-		return err
-	}
-	if n == 0 {
+	return locked(ctx, d, func() error {
+		n, err := d.Store.Ahead(ctx)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return nil
+		}
+		if err := d.Store.Push(ctx); err != nil {
+			return fmt.Errorf("push review store (the reviews are committed locally and the next run will push them): %w", err)
+		}
 		return nil
-	}
-	if err := d.Store.Push(ctx); err != nil {
-		return fmt.Errorf("push review store (the reviews are committed locally and the next run will push them): %w", err)
-	}
-	return nil
+	})
 }
 
 // stopped is the error for a run whose context ended. Commits are not
@@ -270,7 +293,7 @@ func runPair(ctx context.Context, d Deps, key reviews.PRKey, meta github.PRMeta,
 		CreatedAt: now().UTC(), Details: details,
 	}
 	msg := fmt.Sprintf("review: %s/%s#%d %s·%s @%s", key.Owner, key.Repo, key.Number, e.Name, p.Name, shortSHA(meta.HeadSHA))
-	if err := d.Store.Commit(ctx, rel, rev.Marshal(), msg); err != nil {
+	if err := locked(ctx, d, func() error { return d.Store.Commit(ctx, rel, rev.Marshal(), msg) }); err != nil {
 		return fail(fmt.Errorf("commit review: %w", err))
 	}
 	res.Status, res.Verdict, res.Summary = StatusDone, v, summary

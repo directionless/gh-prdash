@@ -18,11 +18,18 @@ type storeSource struct {
 
 var _ web.ReviewSource = storeSource{}
 
-// Load pulls the store, then reads every review in it. Only a failed pull is
-// an error: a review file that won't parse is logged and skipped, and a
-// persona directory that won't load is logged and leaves no revisions, so
-// neither hides the reviews that did load.
+// Load pulls the store, then reads every review in it, holding the store
+// lock. Only a failed pull, or a lock held by a running review (gitx.ErrBusy,
+// so this refresh keeps the last reviews), is an error: a review file that
+// won't parse is logged and skipped, and a persona directory that won't load
+// is logged and leaves no revisions, so neither hides the reviews that did
+// load.
 func (s storeSource) Load(ctx context.Context) (map[reviews.PRKey][]reviews.Review, map[string]string, error) {
+	unlock, err := s.store.Lock(ctx, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer unlock()
 	if err := s.store.Sync(ctx); err != nil {
 		return nil, nil, err
 	}
