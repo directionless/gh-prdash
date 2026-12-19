@@ -18,7 +18,26 @@ const (
 	defaultCopilotLogin = "copilot-pull-request-reviewer"
 	defaultListen       = "127.0.0.1:8765"
 	defaultRefreshMins  = 5
+	defaultReviewMins   = 10
+	builtinEngine       = "claude"
 )
+
+var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+// ValidName reports whether s is a valid engine or persona name.
+func ValidName(s string) bool { return nameRE.MatchString(s) }
+
+// Engine is one configured review engine. The built-in claude engine may be
+// configured without a Command (nil), keeping its built-in command; merging
+// with the built-in happens in the engine package.
+type Engine struct {
+	Name, Model    string
+	Command        []string
+	DiffArgs       []string
+	RepoArgs       []string
+	Sandbox        string // "container" | "none" | "" (engine default)
+	Runtime, Image string // "" = defaults
+}
 
 // Repo is one watched repository.
 type Repo struct {
@@ -36,6 +55,26 @@ type Config struct {
 	IgnoreLogins []string
 	Listen       string
 	RefreshEvery time.Duration
+
+	StoreURL      string // "" = no store: review refuses, column hidden
+	PersonasDir   string // absolute
+	Engines       []Engine
+	ReviewTimeout time.Duration
+}
+
+type rawStore struct {
+	URL string `json:"url"`
+}
+
+type rawEngine struct {
+	Name     string   `json:"name"`
+	Model    string   `json:"model"`
+	Command  []string `json:"command"`
+	DiffArgs []string `json:"diff_args"`
+	RepoArgs []string `json:"repo_args"`
+	Sandbox  string   `json:"sandbox"`
+	Runtime  string   `json:"runtime"`
+	Image    string   `json:"image"`
 }
 
 type rawRepo struct {
@@ -49,6 +88,11 @@ type rawConfig struct {
 	IgnoreLogins   []string  `json:"ignore_logins"`
 	Listen         string    `json:"listen"`
 	RefreshMinutes *int      `json:"refresh_minutes"`
+
+	Store                *rawStore   `json:"store"`
+	PersonasDir          string      `json:"personas_dir"`
+	Engines              []rawEngine `json:"engines"`
+	ReviewTimeoutMinutes *int        `json:"review_timeout_minutes"`
 }
 
 // DefaultPath returns $XDG_CONFIG_HOME/prdash/config.json, else
@@ -92,6 +136,21 @@ func Load(path string) (*Config, error) {
 	if raw.RefreshMinutes != nil {
 		cfg.RefreshEvery = time.Duration(*raw.RefreshMinutes) * time.Minute
 	}
+	if raw.Store != nil {
+		cfg.StoreURL = raw.Store.URL
+	}
+	cfg.ReviewTimeout = defaultReviewMins * time.Minute
+	if raw.ReviewTimeoutMinutes != nil {
+		cfg.ReviewTimeout = time.Duration(*raw.ReviewTimeoutMinutes) * time.Minute
+	}
+	personas, err := personasDir(raw.PersonasDir, path)
+	if err != nil {
+		return nil, err
+	}
+	cfg.PersonasDir = personas
+	for _, re := range raw.Engines {
+		cfg.Engines = append(cfg.Engines, Engine(re))
+	}
 	for _, rr := range raw.Repos {
 		repo, err := parseRepo(rr)
 		if err != nil {
@@ -103,6 +162,29 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// personasDir resolves personas_dir: "~/" expands to the home directory, and
+// the default (or a relative value) is taken relative to the config file.
+func personasDir(configured, configPath string) (string, error) {
+	switch {
+	case strings.HasPrefix(configured, "~/"):
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("finding home directory: %w", err)
+		}
+		return filepath.Join(home, configured[2:]), nil
+	case configured == "":
+		configured = "personas"
+	}
+	if filepath.IsAbs(configured) {
+		return filepath.Clean(configured), nil
+	}
+	dir, err := filepath.Abs(filepath.Dir(configPath))
+	if err != nil {
+		return "", fmt.Errorf("resolving config directory: %w", err)
+	}
+	return filepath.Join(dir, configured), nil
 }
 
 func parseRepo(rr rawRepo) (Repo, error) {
@@ -137,6 +219,12 @@ func (c *Config) Validate() error {
 	if c.RefreshEvery < time.Minute {
 		return errors.New("refresh_minutes must be at least 1")
 	}
+	if c.ReviewTimeout < time.Minute {
+		return errors.New("review_timeout_minutes must be at least 1")
+	}
+	if err := validateEngines(c.Engines); err != nil {
+		return err
+	}
 	host, _, err := net.SplitHostPort(c.Listen)
 	if err != nil {
 		return fmt.Errorf("invalid listen %q: %w", c.Listen, err)
@@ -144,6 +232,28 @@ func (c *Config) Validate() error {
 	if host != "localhost" {
 		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
 			return fmt.Errorf("listen %q must be a loopback address (127.0.0.1, ::1 or localhost)", c.Listen)
+		}
+	}
+	return nil
+}
+
+func validateEngines(engines []Engine) error {
+	seen := map[string]bool{}
+	for _, e := range engines {
+		if !ValidName(e.Name) {
+			return fmt.Errorf("engine name %q must match %s", e.Name, nameRE)
+		}
+		if seen[e.Name] {
+			return fmt.Errorf("duplicate engine %q", e.Name)
+		}
+		seen[e.Name] = true
+		switch e.Sandbox {
+		case "", "container", "none":
+		default:
+			return fmt.Errorf("engine %q: sandbox %q must be \"container\" or \"none\"", e.Name, e.Sandbox)
+		}
+		if e.Name != builtinEngine && len(e.Command) == 0 {
+			return fmt.Errorf("engine %q: command is required", e.Name)
 		}
 	}
 	return nil

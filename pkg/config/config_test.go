@@ -113,3 +113,96 @@ func TestDefaultPath(t *testing.T) {
 		t.Errorf("got %q, %v", p, err)
 	}
 }
+
+func TestReviewDefaults(t *testing.T) {
+	p := writeConfig(t, `{"repos":[{"repo":"a/b"}]}`)
+	cfg, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.StoreURL != "" {
+		t.Errorf("StoreURL = %q", cfg.StoreURL)
+	}
+	if want := filepath.Join(filepath.Dir(p), "personas"); cfg.PersonasDir != want {
+		t.Errorf("PersonasDir = %q, want %q", cfg.PersonasDir, want)
+	}
+	if cfg.ReviewTimeout != 10*time.Minute {
+		t.Errorf("ReviewTimeout = %v", cfg.ReviewTimeout)
+	}
+	if len(cfg.Engines) != 0 {
+		t.Errorf("Engines = %+v", cfg.Engines)
+	}
+}
+
+func TestReviewFields(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfg, err := Load(writeConfig(t, `{"repos":[{"repo":"a/b"}],
+		"store":{"url":"git@example.com:me/reviews.git"},
+		"personas_dir":"~/p",
+		"review_timeout_minutes":3,
+		"engines":[
+			{"name":"claude","model":"opus","sandbox":"none","runtime":"podman","image":"img:1","diff_args":["--x"],"repo_args":["--y"]},
+			{"name":"ollama","model":"llama3","command":["ollama","run","{model}"],"sandbox":"container"}
+		]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.StoreURL != "git@example.com:me/reviews.git" {
+		t.Errorf("StoreURL = %q", cfg.StoreURL)
+	}
+	if cfg.PersonasDir != filepath.Join(home, "p") {
+		t.Errorf("PersonasDir = %q", cfg.PersonasDir)
+	}
+	if cfg.ReviewTimeout != 3*time.Minute {
+		t.Errorf("ReviewTimeout = %v", cfg.ReviewTimeout)
+	}
+	if len(cfg.Engines) != 2 {
+		t.Fatalf("Engines = %+v", cfg.Engines)
+	}
+	c := cfg.Engines[0]
+	if c.Name != "claude" || c.Model != "opus" || c.Sandbox != "none" || c.Runtime != "podman" || c.Image != "img:1" ||
+		c.Command != nil || len(c.DiffArgs) != 1 || c.DiffArgs[0] != "--x" || len(c.RepoArgs) != 1 || c.RepoArgs[0] != "--y" {
+		t.Errorf("claude = %+v", c)
+	}
+	o := cfg.Engines[1]
+	if o.Name != "ollama" || o.Model != "llama3" || o.Sandbox != "container" || len(o.Command) != 3 || o.Command[0] != "ollama" {
+		t.Errorf("ollama = %+v", o)
+	}
+}
+
+func TestEngineValidation(t *testing.T) {
+	cases := map[string]struct{ body, want string }{
+		"bad name":      {`"engines":[{"name":"../x","command":["x"]}]`, "../x"},
+		"upper name":    {`"engines":[{"name":"Claude"}]`, "Claude"},
+		"duplicate":     {`"engines":[{"name":"a","command":["x"]},{"name":"a","command":["x"]}]`, `"a"`},
+		"bad sandbox":   {`"engines":[{"name":"a","command":["x"],"sandbox":"vm"}]`, "vm"},
+		"no command":    {`"engines":[{"name":"ollama"}]`, "ollama"},
+		"zero timeout":  {`"review_timeout_minutes":0`, "review_timeout_minutes"},
+		"claude no cmd": {`"engines":[{"name":"claude","sandbox":"vm"}]`, "vm"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, `{"repos":[{"repo":"a/b"}],`+tc.body+`}`))
+			if err == nil {
+				t.Fatal("want error")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error %q does not mention %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidName(t *testing.T) {
+	for _, s := range []string{"slop", "a-b_1"} {
+		if !ValidName(s) {
+			t.Errorf("ValidName(%q) = false", s)
+		}
+	}
+	for _, s := range []string{"", "-a", "A", "a/b", "a.b"} {
+		if ValidName(s) {
+			t.Errorf("ValidName(%q) = true", s)
+		}
+	}
+}
