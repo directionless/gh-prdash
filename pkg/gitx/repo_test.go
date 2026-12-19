@@ -143,3 +143,15 @@ func TestThrowawayCleanupOnCancel(t *testing.T) {
 		t.Fatalf("leftovers: %v, %v", entries, err)
 	}
 }
+
+func TestThrowawayCleanupOnFailure(t *testing.T) {
+	pr, c := fakeUpstream(t) // cache never prepared, so the clone step fails after the directory exists
+	parent := t.TempDir()
+	if _, _, err := c.Throwaway(t.Context(), pr, parent); err == nil {
+		t.Fatal("expected error")
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("leftovers: %v, %v", entries, err)
+	}
+}
