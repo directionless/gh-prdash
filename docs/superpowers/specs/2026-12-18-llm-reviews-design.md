@@ -339,8 +339,10 @@ created_at: <RFC3339>
 ## Config additions
 
 `store.url` is required for `review`; without it, `review` errors and the
-dashboard hides the column. Engine and persona names must match
-`^[a-z0-9][a-z0-9_-]*$`, because they become file names.
+dashboard hides the column. Engine and persona names become file names
+(`<engine>-<persona>-<sha>`): persona names must match
+`^[a-z0-9][a-z0-9_-]*$`, and engine names `^[a-z0-9][a-z0-9_]*$` (no `-`,
+so the file name splits one way only).
 
 ```json
 {

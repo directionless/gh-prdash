@@ -27,7 +27,7 @@ The config is JSON, read from `-config FILE`, else `$XDG_CONFIG_HOME/prdash/conf
 - `refresh_minutes`: how often to refetch from GitHub, at least 1. Default 5.
 - `store`: `{"url": ...}`, the git remote the reviews are committed to. Required for `review`.
 - `personas_dir`: the folder of persona files. A relative path is relative to the config file. Default `personas/` next to the config file.
-- `engines`: engine definitions (`name`, `model`, `command`, `diff_args`, `repo_args`, `sandbox` as `container` or `none`, `runtime`, `image`). The built-in `claude` engine is used unless you name it here to override its model or more.
+- `engines`: engine definitions (`name`, `model`, `command`, `diff_args`, `repo_args`, `sandbox` as `container` or `none`, `runtime`, `image`). The built-in `claude` engine is used unless you name it here to override its model or more. Engine names use lowercase letters, digits and `_` (no `-`); persona names, from the persona file names, may also use `-`.
 - `review_timeout_minutes`: how long one engine run may take. Default 10.
 
 ## Private LLM reviews
