@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/directionless/gh-prdash/pkg/config"
+	"github.com/directionless/gh-prdash/pkg/derive"
 	"github.com/directionless/gh-prdash/pkg/github"
 )
 
@@ -239,5 +240,20 @@ func TestRefreshSurvivesAbortedRequest(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), req)
 	if snap := s.Snapshot(); len(snap.Errors) != 0 || len(snap.Rows) != 1 {
 		t.Fatalf("errors = %v, rows = %d", snap.Errors, len(snap.Rows))
+	}
+}
+
+// A CLA or CI check that never reported sorts with the failures, ahead of
+// pending and passing.
+func TestStatusKeyGroupsNoneWithFail(t *testing.T) {
+	key, ok := funcs["statusKey"].(func(derive.Status) int)
+	if !ok {
+		t.Fatal("statusKey has an unexpected type")
+	}
+	if key(derive.StatusNone) != key(derive.StatusFail) {
+		t.Errorf("none = %d, fail = %d; want equal", key(derive.StatusNone), key(derive.StatusFail))
+	}
+	if !(key(derive.StatusFail) < key(derive.StatusPending) && key(derive.StatusPending) < key(derive.StatusPass)) {
+		t.Error("want fail < pending < pass")
 	}
 }

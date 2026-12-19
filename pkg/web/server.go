@@ -51,18 +51,19 @@ var funcs = template.FuncMap{
 		}
 		return fmt.Sprintf("%dd", days)
 	},
+	// statusKey sorts a check that never reported with the failures: an
+	// EasyCLA that posted no status, or CI whose workflows never ran, needs
+	// the same attention as a red one.
 	"statusKey": func(s derive.Status) int {
 		switch s {
-		case derive.StatusFail:
+		case derive.StatusFail, derive.StatusNone:
 			return 0
 		case derive.StatusPending:
 			return 1
 		case derive.StatusPass:
 			return 2
-		case derive.StatusNone:
-			return 3
 		default:
-			return 3
+			return 0
 		}
 	},
 	"youKey": func(s derive.ReviewState) int {
