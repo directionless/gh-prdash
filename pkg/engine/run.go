@@ -1,0 +1,124 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/directionless/gh-prdash/pkg/persona"
+)
+
+// Request is one review run.
+type Request struct {
+	Prompt  string
+	Context persona.Context
+	WorkDir string // throwaway clone for repo context; "" for diff
+}
+
+// Exec is how commands run; tests replace it. A nil env inherits the
+// parent's environment.
+type Exec func(ctx context.Context, argv []string, dir string, env []string, stdin string) (stdout string, err error)
+
+const (
+	stopTimeout = 10 * time.Second
+	maxStderr   = 2048
+)
+
+// Run runs the engine on req and returns its stdout. Claude engines pass the
+// safety check first. The timeout is the caller's (on ctx); when ctx ends,
+// the container is stopped.
+func (e Engine) Run(ctx context.Context, run Exec, req Request) (string, error) {
+	if req.Context == persona.ContextRepo && req.WorkDir == "" {
+		return "", fmt.Errorf("engine %q: repo context needs a work dir", e.Name)
+	}
+	if err := e.Check(ctx, run); err != nil {
+		return "", err
+	}
+	env, err := e.Env(os.Getenv)
+	if err != nil {
+		return "", fmt.Errorf("engine %q: %w", e.Name, err)
+	}
+	name, err := containerName()
+	if err != nil {
+		return "", err
+	}
+	argv := e.Argv(req.Context, req.WorkDir, name)
+
+	dir := ""
+	if e.Sandbox != SandboxContainer {
+		slog.Warn("engine runs on the host without a container sandbox", "engine", e.Name)
+		if e.IsClaude() && os.Getenv("ANTHROPIC_API_KEY") != "" {
+			slog.Warn("ANTHROPIC_API_KEY is set: claude -p bills it instead of the subscription", "engine", e.Name)
+		}
+		dir = req.WorkDir
+		if req.Context != persona.ContextRepo {
+			tmp, err := os.MkdirTemp("", "prdash-engine-")
+			if err != nil {
+				return "", fmt.Errorf("engine %q: %w", e.Name, err)
+			}
+			defer os.RemoveAll(tmp)
+			dir = tmp
+		}
+	}
+
+	out, err := run(ctx, argv, dir, env, req.Prompt)
+	if err == nil {
+		return out, nil
+	}
+	if ctx.Err() != nil {
+		if e.Sandbox == SandboxContainer {
+			e.stop(ctx, run, name, env)
+		}
+		return "", fmt.Errorf("engine %q: %w", e.Name, ctx.Err())
+	}
+	return "", fmt.Errorf("engine %q: %w", e.Name, err)
+}
+
+// stop stops the container, best effort, on a fresh short context.
+func (e Engine) stop(ctx context.Context, run Exec, name string, env []string) {
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
+	defer cancel()
+	if _, err := run(sctx, []string{e.Runtime, "stop", name}, "", env, ""); err != nil {
+		slog.Warn("stopping engine container failed", "engine", e.Name, "container", name, "err", err)
+	}
+}
+
+// containerName is prdash-<8 random hex>.
+func containerName() (string, error) {
+	b := make([]byte, 4)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("container name: %w", err)
+	}
+	return "prdash-" + hex.EncodeToString(b), nil
+}
+
+// OSExec is the real Exec. Stderr (truncated) is in the error on failure.
+func OSExec(ctx context.Context, argv []string, dir string, env []string, stdin string) (string, error) {
+	if len(argv) == 0 {
+		return "", errors.New("exec: empty argv")
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // argv is built from the engine config, which the user wrote
+	cmd.Dir = dir
+	cmd.Env = env
+	cmd.Stdin = strings.NewReader(stdin)
+	cmd.WaitDelay = stopTimeout
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if len(msg) > maxStderr {
+			msg = "..." + msg[len(msg)-maxStderr:]
+		}
+		return "", fmt.Errorf("%s: %w: %s", argv[0], err, msg)
+	}
+	return stdout.String(), nil
+}

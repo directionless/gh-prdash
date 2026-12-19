@@ -1,0 +1,139 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/directionless/gh-prdash/pkg/config"
+	"github.com/directionless/gh-prdash/pkg/persona"
+)
+
+func TestRunContainer(t *testing.T) {
+	resetHelpCache(t)
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "oauth-secret")
+	e := Resolve(nil)[0]
+	f := &fakeExec{help: goodHelp, out: "VERDICT: green\n"}
+	out, err := e.Run(t.Context(), f.run, Request{Prompt: "review this", Context: persona.ContextRepo, WorkDir: "/tmp/clone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "VERDICT: green\n" {
+		t.Errorf("out = %q", out)
+	}
+	calls := f.recorded()
+	if len(calls) != 2 {
+		t.Fatalf("calls = %+v, want help then run", calls)
+	}
+	c := calls[1]
+	if c.stdin != "review this" {
+		t.Errorf("stdin = %q", c.stdin)
+	}
+	if !slices.Contains(c.env, "CLAUDE_CODE_OAUTH_TOKEN=oauth-secret") {
+		t.Errorf("env lacks the token by value")
+	}
+	if !slices.Contains(c.argv, "/tmp/clone:/work") || !strings.HasPrefix(c.argv[5], "prdash-") || len(c.argv[5]) != len("prdash-")+8 {
+		t.Errorf("argv = %q", c.argv)
+	}
+	for _, a := range c.argv {
+		if strings.Contains(a, "oauth-secret") {
+			t.Errorf("token value in argv")
+		}
+	}
+}
+
+func TestRunRefusesWithoutToken(t *testing.T) {
+	resetHelpCache(t)
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
+	f := &fakeExec{help: goodHelp}
+	_, err := Resolve(nil)[0].Run(t.Context(), f.run, Request{Prompt: "p", Context: persona.ContextDiff})
+	if err == nil || !strings.Contains(err.Error(), "claude setup-token") {
+		t.Errorf("Run = %v", err)
+	}
+}
+
+func TestRunFailsCheck(t *testing.T) {
+	resetHelpCache(t)
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "oauth-secret")
+	f := &fakeExec{help: "Usage: claude\n"}
+	_, err := Resolve(nil)[0].Run(t.Context(), f.run, Request{Prompt: "p", Context: persona.ContextDiff})
+	if err == nil || !strings.Contains(err.Error(), "--restricted") {
+		t.Errorf("Run = %v", err)
+	}
+	if n := len(f.recorded()); n != 1 {
+		t.Errorf("made %d calls, want only the help run", n)
+	}
+}
+
+// quietLogs drops slog output (the no-sandbox warnings) for the test.
+func quietLogs(t *testing.T) {
+	t.Helper()
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.DiscardHandler))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+}
+
+func TestRunNoneUsesTempDir(t *testing.T) {
+	resetHelpCache(t)
+	quietLogs(t)
+	e := Resolve([]config.Engine{{Name: "claude", Sandbox: "none"}})[0]
+	f := &fakeExec{help: goodHelp, out: "ok"}
+	if _, err := e.Run(t.Context(), f.run, Request{Prompt: "p", Context: persona.ContextDiff}); err != nil {
+		t.Fatal(err)
+	}
+	c := f.recorded()[1]
+	if c.dir == "" || c.env != nil {
+		t.Errorf("dir = %q env = %q; want a temp dir and inherited env", c.dir, c.env)
+	}
+
+	wd := t.TempDir()
+	if _, err := e.Run(t.Context(), f.run, Request{Prompt: "p", Context: persona.ContextRepo, WorkDir: wd}); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.recorded()[2]; c.dir != wd {
+		t.Errorf("dir = %q, want %q", c.dir, wd)
+	}
+}
+
+func TestRunRepoNeedsWorkDir(t *testing.T) {
+	resetHelpCache(t)
+	e := Resolve([]config.Engine{{Name: "claude", Sandbox: "none"}})[0]
+	f := &fakeExec{help: goodHelp}
+	if _, err := e.Run(t.Context(), f.run, Request{Prompt: "p", Context: persona.ContextRepo}); err == nil {
+		t.Error("Run with repo context and no WorkDir succeeded")
+	}
+}
+
+func TestRunTimeoutStopsContainer(t *testing.T) {
+	resetHelpCache(t)
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "oauth-secret")
+	e := Resolve(nil)[0]
+	f := &fakeExec{help: goodHelp, block: true}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, err := e.Run(ctx, f.run, Request{Prompt: "p", Context: persona.ContextDiff})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Run = %v, want DeadlineExceeded", err)
+	}
+	calls := f.recorded()
+	run := calls[len(calls)-2].argv
+	stop := calls[len(calls)-1].argv
+	if len(stop) != 3 || stop[0] != "container" || stop[1] != "stop" || stop[2] != run[5] || !strings.HasPrefix(stop[2], "prdash-") {
+		t.Errorf("last call = %q, want container stop %s", stop, run[5])
+	}
+}
+
+func TestOSExec(t *testing.T) {
+	out, err := OSExec(t.Context(), []string{"cat"}, t.TempDir(), nil, "hello")
+	if err != nil || out != "hello" {
+		t.Errorf("OSExec cat = %q, %v", out, err)
+	}
+	_, err = OSExec(t.Context(), []string{"sh", "-c", "echo oops >&2; exit 3"}, "", nil, "")
+	if err == nil || !strings.Contains(err.Error(), "oops") {
+		t.Errorf("OSExec failing = %v, want stderr in the error", err)
+	}
+}
