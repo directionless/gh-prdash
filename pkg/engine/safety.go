@@ -15,8 +15,13 @@ import (
 // without them is refused.
 var requiredHelpFlags = []string{"--restricted", "--tools", "--strict-mcp-config", "--permission-prompts"}
 
-// forbiddenFlags are refused anywhere in a claude engine's argv.
-var forbiddenFlags = []string{"--bare", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions"}
+// forbiddenFlags are refused anywhere in a claude engine's argv. The
+// allowed/disallowed tools flags carry permission rules that could widen what
+// --tools grants, and the check can't reason about them.
+var forbiddenFlags = []string{
+	"--bare", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions",
+	"--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools",
+}
 
 // allowedTools are the only tools a claude engine may name.
 var allowedTools = map[string]bool{"Read": true, "Grep": true, "Glob": true, "Bash": true}
@@ -55,7 +60,11 @@ func (e Engine) checkArgv(argv []string) error {
 			return errors.New("argv contains bypassPermissions, which is never allowed")
 		}
 	}
-	for _, t := range toolsNamed(argv) {
+	tools, ok := toolsNamed(argv)
+	if !ok {
+		return errors.New("argv has no --tools: a claude engine must name its tools (--tools \"\" for none)")
+	}
+	for _, t := range tools {
 		if !allowedTools[t] {
 			return fmt.Errorf("--tools names %q; only Read, Grep, Glob and Bash are allowed", t)
 		}
@@ -66,12 +75,11 @@ func (e Engine) checkArgv(argv []string) error {
 	return nil
 }
 
-// toolsNamed returns every tool that argv's --tools options name. --tools is
-// variadic: its value is every following element up to the next flag, and
-// each element may list several tools split by commas or spaces. An empty
-// value names no tools.
-func toolsNamed(argv []string) []string {
-	var tools []string
+// toolsNamed returns every tool that argv's --tools options name, and
+// whether argv has a --tools option at all. --tools is variadic: its value is
+// every following element up to the next flag, and each element may list
+// several tools split by commas or spaces. An empty value names no tools.
+func toolsNamed(argv []string) (tools []string, present bool) {
 	split := func(s string) {
 		tools = append(tools, strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' })...)
 	}
@@ -79,9 +87,9 @@ func toolsNamed(argv []string) []string {
 	for _, a := range argv {
 		switch {
 		case a == "--tools":
-			inTools = true
+			inTools, present = true, true
 		case strings.HasPrefix(a, "--tools="):
-			inTools = true
+			inTools, present = true, true
 			split(strings.TrimPrefix(a, "--tools="))
 		case strings.HasPrefix(a, "-"):
 			inTools = false
@@ -89,7 +97,7 @@ func toolsNamed(argv []string) []string {
 			split(a)
 		}
 	}
-	return tools
+	return tools, present
 }
 
 func (e Engine) checkHelp(ctx context.Context, run Exec) error {

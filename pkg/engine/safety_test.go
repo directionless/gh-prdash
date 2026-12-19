@@ -87,11 +87,24 @@ func TestCheck(t *testing.T) {
 		{"variadic after tools=", config.Engine{Name: "claude", RepoArgs: []string{"--tools=Read", "Edit"}}, goodHelp, "Edit"},
 		{"flag after tools ends it", config.Engine{Name: "claude", RepoArgs: []string{"--tools", "Read", "--effort", "high"}}, goodHelp, ""},
 		{"bash in custom command without container", config.Engine{Name: "claude", Sandbox: "none", Command: []string{"claude", "-p", "--tools", "Read,Bash"}}, goodHelp, "Bash"},
+		// Only a non-builtin engine running claude can lack --tools: the
+		// built-in always gets derived tool args.
+		{"custom claude command without tools", config.Engine{Name: "myclaude", Command: []string{"/usr/local/bin/claude", "-p"}}, goodHelp, "must name its tools"},
+		{"custom claude command with empty tools", config.Engine{Name: "myclaude", Command: []string{"claude", "-p", "--tools="}}, goodHelp, ""},
+		{"allowedTools", config.Engine{Name: "claude", RepoArgs: []string{"--allowedTools", "Bash(git:*)"}}, goodHelp, "--allowedTools"},
+		{"allowed-tools=", config.Engine{Name: "claude", DiffArgs: []string{"--allowed-tools=Read"}}, goodHelp, "--allowed-tools"},
+		{"disallowedTools", config.Engine{Name: "claude", DiffArgs: []string{"--disallowedTools", "Bash"}}, goodHelp, "--disallowedTools"},
+		{"disallowed-tools", config.Engine{Name: "claude", RepoArgs: []string{"--disallowed-tools", "Grep"}}, goodHelp, "--disallowed-tools"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resetHelpCache(t)
-			e := Resolve([]config.Engine{tt.cfg})[0]
+			var e Engine
+			for _, r := range Resolve([]config.Engine{tt.cfg}) {
+				if r.Name == tt.cfg.Name {
+					e = r
+				}
+			}
 			f := &fakeExec{help: tt.help}
 			err := e.Check(t.Context(), f.run)
 			if tt.want == "" {
