@@ -325,3 +325,19 @@ func TestPageCopilotStale(t *testing.T) {
 		t.Error("stale copilot pill lacks its commits-since line")
 	}
 }
+
+func TestPageCopilotStaleSortsAsNeedsReview(t *testing.T) {
+	yellow := func(n int, sha string) github.PR {
+		p := wpr(n, "x")
+		p.Reviews = []github.Review{{Author: "copilot", State: "COMMENTED", CommitSHA: sha, URL: "u", Body: "### 🟡 Some comments"}}
+		return p
+	}
+	h, _ := pageFor(t, oneRepoCfg(), nil, yellow(1, "c3"), yellow(2, "c1"), wpr(3, "x"))
+	body := getPage(t, h)
+	for n, want := range map[int]string{1: "1", 2: "5", 3: "5"} {
+		re := regexp.MustCompile(`data-sort-pr="` + itoa(n) + `"[^>]*data-sort-copilot="` + want + `"`)
+		if !re.MatchString(body) {
+			t.Errorf("PR %d: want copilot sort key %s", n, want)
+		}
+	}
+}

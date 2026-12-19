@@ -107,8 +107,13 @@ var funcs = template.FuncMap{
 			return string(s)
 		}
 	},
-	"copilotKey": func(v derive.Verdict) int {
-		switch v {
+	// copilotKey sorts a verdict on an older commit with no verdict at all:
+	// either way Copilot needs asking again.
+	"copilotKey": func(c derive.CopilotReview) int {
+		if c.Stale {
+			return 5
+		}
+		switch c.Verdict {
 		case derive.VerdictRed:
 			return 0
 		case derive.VerdictYellow:
