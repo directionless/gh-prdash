@@ -125,6 +125,40 @@ func TestRunTimeoutStopsContainer(t *testing.T) {
 	if len(stop) != 3 || stop[0] != "container" || stop[1] != "stop" || stop[2] != run[5] || !strings.HasPrefix(stop[2], "prdash-") {
 		t.Errorf("last call = %q, want container stop %s", stop, run[5])
 	}
+	for _, kv := range calls[len(calls)-1].env {
+		if !strings.HasPrefix(kv, "PATH=") && !strings.HasPrefix(kv, "HOME=") {
+			t.Errorf("stop env has %q; want PATH and HOME only", strings.SplitN(kv, "=", 2)[0])
+		}
+	}
+}
+
+func TestRunScrubsToken(t *testing.T) {
+	resetHelpCache(t)
+	const tok = "sk-ant-oat01-secretvalue"
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", tok)
+	e := Resolve(nil)[0]
+	var fail bool
+	run := func(_ context.Context, argv []string, _ string, _ []string, _ string) (string, error) {
+		switch {
+		case slices.Contains(argv, "--help"):
+			return goodHelp, nil
+		case fail:
+			return "", errors.New("exit status 1: leaked " + tok)
+		}
+		return "VERDICT: red\nthe token is " + tok + "\n", nil
+	}
+	out, err := e.Run(t.Context(), run, Request{Prompt: "p", Context: persona.ContextDiff})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, tok) || !strings.Contains(out, "the token is [redacted]") {
+		t.Errorf("out = %q, want the token redacted", out)
+	}
+	fail = true
+	_, err = e.Run(t.Context(), run, Request{Prompt: "p", Context: persona.ContextDiff})
+	if err == nil || strings.Contains(err.Error(), tok) || !strings.Contains(err.Error(), "leaked [redacted]") {
+		t.Errorf("err = %v, want the token redacted", err)
+	}
 }
 
 func TestOSExec(t *testing.T) {

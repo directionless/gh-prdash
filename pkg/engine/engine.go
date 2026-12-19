@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/directionless/gh-prdash/pkg/config"
 	"github.com/directionless/gh-prdash/pkg/persona"
@@ -92,7 +93,8 @@ func withDefaults(e Engine) Engine {
 // IsClaude reports whether the engine runs Claude Code, and so gets the
 // safety check and the sign-in token.
 func (e Engine) IsClaude() bool {
-	return len(e.Command) > 0 && filepath.Base(e.Command[0]) == "claude"
+	// EqualFold: macOS file systems are case-insensitive, so Claude is claude.
+	return len(e.Command) > 0 && strings.EqualFold(filepath.Base(e.Command[0]), "claude")
 }
 
 // inner is the engine's own command for ctx, without any container wrapping.
@@ -158,7 +160,7 @@ func (e Engine) Env(getenv func(string) string) ([]string, error) {
 	if e.Sandbox != SandboxContainer {
 		return nil, nil
 	}
-	env := []string{"PATH=" + getenv("PATH"), "HOME=" + getenv("HOME")}
+	env := baseEnv(getenv)
 	if !e.IsClaude() {
 		return env, nil
 	}
@@ -167,4 +169,9 @@ func (e Engine) Env(getenv func(string) string) ([]string, error) {
 		return nil, errNoToken
 	}
 	return append(env, tokenVar+"="+tok), nil
+}
+
+// baseEnv is what the runtime CLI gets when it needs no token: PATH and HOME.
+func baseEnv(getenv func(string) string) []string {
+	return []string{"PATH=" + getenv("PATH"), "HOME=" + getenv("HOME")}
 }

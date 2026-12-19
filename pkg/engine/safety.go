@@ -15,13 +15,20 @@ import (
 // without them is refused.
 var requiredHelpFlags = []string{"--restricted", "--tools", "--strict-mcp-config", "--permission-prompts"}
 
-// forbiddenFlags are refused anywhere in a claude engine's argv. The
-// allowed/disallowed tools flags carry permission rules that could widen what
-// --tools grants, and the check can't reason about them.
-var forbiddenFlags = []string{
-	"--bare", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions",
-	"--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools",
-}
+// The flags a claude engine may use; anything else in its argv is refused.
+// Valued flags take the next element or an = form. --tools is variadic and
+// handled on its own.
+var (
+	boolFlags = map[string]bool{
+		"-p": true, "--print": true, "--restricted": true, "--strict-mcp-config": true, "--no-session-persistence": true,
+	}
+	valuedFlags = map[string]bool{
+		"--permission-prompts": true, "--permission-mode": true, "--output-format": true, "--model": true,
+		"--effort": true, "--append-system-prompt": true, "--fallback-model": true,
+	}
+	// requiredFlags must be in a claude engine's argv.
+	requiredFlags = []string{"--restricted", "--strict-mcp-config"}
+)
 
 // allowedTools are the only tools a claude engine may name.
 var allowedTools = map[string]bool{"Read": true, "Grep": true, "Glob": true, "Bash": true}
@@ -30,12 +37,25 @@ var allowedTools = map[string]bool{"Read": true, "Grep": true, "Glob": true, "Ba
 // runtime, image and command; failures are not cached.
 var helpOK sync.Map
 
-// Check is the safety check for claude engines; other engines' argv is
-// trusted as written. It checks both contexts' argv, then (once per process
-// per runtime, image and command) that `claude --help` lists the flags the
-// built-in relies on. The error says which rule failed.
+// Check is the safety check. For every engine in a container, runtime and
+// image must not look like flags. For claude engines (other engines' argv is
+// trusted as written) it checks both contexts' argv against an allowlist,
+// then (once per process per runtime, image and command) that
+// `claude --help` lists the flags the built-in relies on. An engine named
+// claude must run claude. The error says which rule failed.
 func (e Engine) Check(ctx context.Context, run Exec) error {
+	if e.Sandbox == SandboxContainer {
+		if e.Runtime == "" || strings.HasPrefix(e.Runtime, "-") {
+			return fmt.Errorf("engine %q: runtime %q must not be empty or start with -", e.Name, e.Runtime)
+		}
+		if e.Image == "" || strings.HasPrefix(e.Image, "-") {
+			return fmt.Errorf("engine %q: image %q must not be empty or start with -", e.Name, e.Image)
+		}
+	}
 	if !e.IsClaude() {
+		if e.Name == builtinName {
+			return fmt.Errorf("engine %q: an engine named claude must run claude, not %q", e.Name, e.Command)
+		}
 		return nil
 	}
 	for _, c := range []persona.Context{persona.ContextDiff, persona.ContextRepo} {
@@ -49,21 +69,51 @@ func (e Engine) Check(ctx context.Context, run Exec) error {
 	return nil
 }
 
+// checkArgv checks a claude argv (argv[0] is the command): only allowlisted
+// flags, no positional arguments and no "--" (either would turn what follows
+// into prompt text), tools only from allowedTools and Bash only in a
+// container, --permission-mode only dontAsk, and --restricted,
+// --strict-mcp-config, --permission-prompts none and --tools all present.
 func (e Engine) checkArgv(argv []string) error {
-	for _, a := range argv {
-		for _, f := range forbiddenFlags {
-			if a == f || strings.HasPrefix(a, f+"=") {
-				return fmt.Errorf("argv contains %s, which is never allowed", f)
+	var tools []string
+	seen := map[string]bool{}
+	values := map[string][]string{}
+	args := argv[1:]
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, val, hasEq := strings.Cut(a, "=")
+		switch {
+		case a == "--":
+			return errors.New(`argv contains "--", which is not allowed for a claude engine`)
+		case !strings.HasPrefix(a, "-"):
+			return fmt.Errorf("argv contains the argument %q, which is not allowed for a claude engine", a)
+		case boolFlags[a]:
+			seen[a] = true
+		case name == "--tools":
+			seen[name] = true
+			if hasEq {
+				tools = append(tools, splitTools(val)...)
 			}
-		}
-		if strings.Contains(a, "bypassPermissions") {
-			return errors.New("argv contains bypassPermissions, which is never allowed")
+			// Variadic: every following element up to the next flag.
+			for i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				tools = append(tools, splitTools(args[i])...)
+			}
+		case valuedFlags[name]:
+			if !hasEq {
+				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+					return fmt.Errorf("%s needs a value that doesn't start with -", name)
+				}
+				i++
+				val = args[i]
+			}
+			seen[name] = true
+			values[name] = append(values[name], val)
+		default:
+			return fmt.Errorf("argv contains %s, which is not allowed for a claude engine", a)
 		}
 	}
-	tools, ok := toolsNamed(argv)
-	if !ok {
-		return errors.New("argv has no --tools: a claude engine must name its tools (--tools \"\" for none)")
-	}
+
 	for _, t := range tools {
 		if !allowedTools[t] {
 			return fmt.Errorf("--tools names %q; only Read, Grep, Glob and Bash are allowed", t)
@@ -72,32 +122,30 @@ func (e Engine) checkArgv(argv []string) error {
 			return fmt.Errorf("--tools names Bash with sandbox %q; Bash is only allowed in a container", e.Sandbox)
 		}
 	}
+	for _, v := range values["--permission-mode"] {
+		if v != "dontAsk" {
+			return fmt.Errorf("--permission-mode must be dontAsk, not %q", v)
+		}
+	}
+	for _, v := range values["--permission-prompts"] {
+		if v != "none" {
+			return fmt.Errorf("--permission-prompts must be none, not %q", v)
+		}
+	}
+	for _, f := range append(requiredFlags, "--permission-prompts") {
+		if !seen[f] {
+			return fmt.Errorf("argv lacks %s, which a claude engine must use", f)
+		}
+	}
+	if !seen["--tools"] {
+		return errors.New("argv has no --tools: a claude engine must name its tools (--tools \"\" for none)")
+	}
 	return nil
 }
 
-// toolsNamed returns every tool that argv's --tools options name, and
-// whether argv has a --tools option at all. --tools is variadic: its value is
-// every following element up to the next flag, and each element may list
-// several tools split by commas or spaces. An empty value names no tools.
-func toolsNamed(argv []string) (tools []string, present bool) {
-	split := func(s string) {
-		tools = append(tools, strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' })...)
-	}
-	inTools := false
-	for _, a := range argv {
-		switch {
-		case a == "--tools":
-			inTools, present = true, true
-		case strings.HasPrefix(a, "--tools="):
-			inTools, present = true, true
-			split(strings.TrimPrefix(a, "--tools="))
-		case strings.HasPrefix(a, "-"):
-			inTools = false
-		case inTools:
-			split(a)
-		}
-	}
-	return tools, present
+// splitTools splits one --tools element on commas and spaces; "" names none.
+func splitTools(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' })
 }
 
 func (e Engine) checkHelp(ctx context.Context, run Exec) error {
@@ -109,7 +157,7 @@ func (e Engine) checkHelp(ctx context.Context, run Exec) error {
 			return err
 		}
 		argv = append(e.containerPrefix(name), e.Image, e.Command[0], "--help")
-		env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
+		env = baseEnv(os.Getenv)
 		key = e.Runtime + "\x00" + e.Image + "\x00" + e.Command[0]
 	} else {
 		argv = []string{e.Command[0], "--help"}

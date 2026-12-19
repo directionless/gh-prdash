@@ -30,12 +30,31 @@ type Exec func(ctx context.Context, argv []string, dir string, env []string, std
 const (
 	stopTimeout = 10 * time.Second
 	maxStderr   = 2048
+	// minRedact is the shortest token value scrubbed from output; shorter
+	// values would redact ordinary text and can't be real tokens anyway.
+	minRedact = 8
+	redacted  = "[redacted]"
 )
 
 // Run runs the engine on req and returns its stdout. Claude engines pass the
 // safety check first. The timeout is the caller's (on ctx); when ctx ends,
-// the container is stopped.
+// the container is stopped. The sign-in token's value is scrubbed from the
+// output and the error.
 func (e Engine) Run(ctx context.Context, run Exec, req Request) (string, error) {
+	out, err := e.runOnce(ctx, run, req)
+	tok := os.Getenv(tokenVar)
+	if len(tok) < minRedact {
+		return out, err
+	}
+	out = strings.ReplaceAll(out, tok, redacted)
+	if err != nil && strings.Contains(err.Error(), tok) {
+		// A fresh error: wrapping would keep the token reachable via Unwrap.
+		err = errors.New(strings.ReplaceAll(err.Error(), tok, redacted))
+	}
+	return out, err
+}
+
+func (e Engine) runOnce(ctx context.Context, run Exec, req Request) (string, error) {
 	if req.Context == persona.ContextRepo && req.WorkDir == "" {
 		return "", fmt.Errorf("engine %q: repo context needs a work dir", e.Name)
 	}
@@ -75,18 +94,19 @@ func (e Engine) Run(ctx context.Context, run Exec, req Request) (string, error) 
 	}
 	if ctx.Err() != nil {
 		if e.Sandbox == SandboxContainer {
-			e.stop(ctx, run, name, env)
+			e.stop(ctx, run, name)
 		}
 		return "", fmt.Errorf("engine %q: %w", e.Name, ctx.Err())
 	}
 	return "", fmt.Errorf("engine %q: %w", e.Name, err)
 }
 
-// stop stops the container, best effort, on a fresh short context.
-func (e Engine) stop(ctx context.Context, run Exec, name string, env []string) {
+// stop stops the container, best effort, on a fresh short context. The
+// runtime gets PATH and HOME only: stopping needs no token.
+func (e Engine) stop(ctx context.Context, run Exec, name string) {
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
 	defer cancel()
-	if _, err := run(sctx, []string{e.Runtime, "stop", name}, "", env, ""); err != nil {
+	if _, err := run(sctx, []string{e.Runtime, "stop", name}, "", baseEnv(os.Getenv), ""); err != nil {
 		slog.Warn("stopping engine container failed", "engine", e.Name, "container", name, "err", err)
 	}
 }
