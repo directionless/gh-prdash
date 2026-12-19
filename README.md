@@ -36,7 +36,7 @@ The config is JSON, read from `-config FILE`, else `$XDG_CONFIG_HOME/prdash/conf
 
 Setup:
 
-1. `cp -r personas.example personas` and edit them. Each file is a persona; `personas_dir` in the config points elsewhere.
+1. Copy the personas next to your config file and edit them: `cp -r personas.example ~/.config/prdash/personas`. Each file is a persona. `personas_dir` in the config names another folder; a relative path is relative to the config file, and the default is `personas` next to it.
 2. Create an empty private repo on Forgejo (or any git host you can push to) and set `store.url` in the config to its URL. See `config.example.json`.
 3. `make engine-image` builds `prdash-engine:latest` with Apple `container` (override with `CONTAINER=` and `ENGINE_IMAGE=`).
 4. Run `claude setup-token`, store the token in 1Password, and add it to `op.env` as `CLAUDE_CODE_OAUTH_TOKEN` (see `op.env.example`).
