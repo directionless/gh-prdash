@@ -104,6 +104,21 @@ func TestStoreNotARepo(t *testing.T) {
 	}
 }
 
+func TestStoreInsideAnotherRepo(t *testing.T) {
+	gitEnv(t)
+	parent := t.TempDir()
+	mustGit(t, parent, "init", "--quiet")
+	dir := filepath.Join(parent, "cache", "store")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	s := Store{Dir: dir, URL: "unused"}
+	err := s.Sync(t.Context())
+	if err == nil || !strings.Contains(err.Error(), dir) {
+		t.Fatalf("want error naming %s, got %v", dir, err)
+	}
+}
+
 func TestStoreCommitRejectsEscape(t *testing.T) {
 	remote := bareRemote(t)
 	s := Store{Dir: filepath.Join(t.TempDir(), "s"), URL: remote}

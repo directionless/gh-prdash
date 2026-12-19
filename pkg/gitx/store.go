@@ -84,8 +84,8 @@ func (s Store) Sync(ctx context.Context) error {
 	} else if err != nil {
 		return fmt.Errorf("stat store directory %s: %w", s.Dir, err)
 	}
-	if _, err := Run(ctx, s.Dir, "rev-parse", "--git-dir"); err != nil {
-		return fmt.Errorf("store directory %s exists but is not a git repository: %w", s.Dir, err)
+	if err := s.checkTopLevel(ctx); err != nil {
+		return err
 	}
 	dirty, err := s.Dirty(ctx)
 	if err != nil {
@@ -103,6 +103,28 @@ func (s Store) Sync(ctx context.Context) error {
 	}
 	if _, err := Run(ctx, s.Dir, "pull", "--ff-only"); err != nil {
 		return fmt.Errorf("update store clone: %w", err)
+	}
+	return nil
+}
+
+// checkTopLevel makes sure Dir is the top of its own repository, not a plain
+// folder inside another one (dotfiles in ~, say), whose files prdash would
+// otherwise commit to.
+func (s Store) checkTopLevel(ctx context.Context) error {
+	top, err := Run(ctx, s.Dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return fmt.Errorf("store directory %s exists but is not a git repository: %w", s.Dir, err)
+	}
+	want, err := filepath.EvalSymlinks(s.Dir)
+	if err != nil {
+		return fmt.Errorf("resolve store directory %s: %w", s.Dir, err)
+	}
+	got, err := filepath.EvalSymlinks(top)
+	if err != nil {
+		return fmt.Errorf("resolve store directory %s: %w", s.Dir, err)
+	}
+	if got != want {
+		return fmt.Errorf("store directory %s is not a clone of its own: it is inside the git repository %s", s.Dir, top)
 	}
 	return nil
 }
