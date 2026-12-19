@@ -1,0 +1,127 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/directionless/gh-prdash/pkg/buildinfo"
+	"github.com/directionless/gh-prdash/pkg/config"
+	"github.com/directionless/gh-prdash/pkg/engine"
+	"github.com/directionless/gh-prdash/pkg/github"
+	"github.com/directionless/gh-prdash/pkg/gitx"
+	"github.com/directionless/gh-prdash/pkg/persona"
+	"github.com/directionless/gh-prdash/pkg/review"
+)
+
+// stringList is a repeatable string flag.
+type stringList []string
+
+func (l *stringList) String() string { return strings.Join(*l, ",") }
+
+func (l *stringList) Set(v string) error {
+	*l = append(*l, v)
+	return nil
+}
+
+func runReview(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet(name+" review", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	configPath := fs.String("config", "", configUsage)
+	var personas, engines stringList
+	fs.Var(&personas, "persona", "persona to run (repeatable; default all)")
+	fs.Var(&engines, "engine", "engine to run (repeatable; default all)")
+	force := fs.Bool("force", false, "review again even if a review of this head commit exists")
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "%s\n\nUsage: %s review [flags] <PR>\n\n<PR> is a PR URL, owner/repo#N, or N (with exactly one configured repo).\n\n", buildinfo.String(name), name)
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fs.Usage()
+		return 2
+	}
+
+	logger := newLogger(stderr, false)
+	cfg, ok := loadConfig(*configPath, logger)
+	if !ok {
+		return 1
+	}
+	if cfg.StoreURL == "" {
+		logger.Error("reviews need a store: set store.url in the config")
+		return 1
+	}
+	if err := reviewPR(cfg, fs.Arg(0), personas, engines, *force, stdout); err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	return 0
+}
+
+// reviewPR runs the selected personas and engines over one PR. It returns an
+// error when the run stops early or any pair failed.
+func reviewPR(cfg *config.Config, target string, personaNames, engineNames []string, force bool, stdout io.Writer) error {
+	key, err := review.ParseTarget(target, cfg.Repos)
+	if err != nil {
+		return err
+	}
+	personas, err := persona.LoadDir(cfg.PersonasDir)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	token, err := tokenFromEnv(ctx)
+	if err != nil {
+		return err
+	}
+	storeDir, err := gitx.DefaultStoreDir()
+	if err != nil {
+		return err
+	}
+	repos, err := gitx.DefaultRepoCache()
+	if err != nil {
+		return err
+	}
+	client := github.NewClient("https://api.github.com/graphql", token, &http.Client{Timeout: 60 * time.Second})
+	deps := review.Deps{
+		FetchPR: client.FetchPR,
+		Repos:   repos,
+		Store:   &gitx.Store{Dir: storeDir, URL: cfg.StoreURL},
+		Exec:    engine.OSExec,
+		Now:     time.Now,
+		Out:     stdout,
+	}
+	results, err := review.Run(ctx, deps, key, personas, engine.Resolve(cfg.Engines), review.Options{
+		Personas: personaNames,
+		Engines:  engineNames,
+		Force:    force,
+		Timeout:  cfg.ReviewTimeout,
+	})
+	if err != nil {
+		return err
+	}
+	failed := 0
+	for _, r := range results {
+		if r.Status == review.StatusFailed {
+			failed++
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d reviews failed", failed, len(results))
+	}
+	return nil
+}

@@ -5,12 +5,14 @@ prdash is a local web dashboard of GitHub pull request review state. It reads th
 It runs the same either way:
 
 ```bash
-gh extension install directionless/gh-prdash   # then: gh prdash
+gh extension install directionless/gh-prdash   # then: gh prdash serve
 # or build and run it directly:
-make build && ./gh-prdash
+make build && ./gh-prdash serve
 ```
 
-Inside gh or not, it finds the token the same way. To keep the token in 1Password, copy `op.env.example` to `op.env` (gitignored), point it at your item, and run `op run --env-file=op.env -- ./gh-prdash` (or `-- gh prdash`).
+To review a pull request with LLM engines instead: `gh-prdash review <PR>`.
+
+Inside gh or not, it finds the token the same way. To keep the token in 1Password, copy `op.env.example` to `op.env` (gitignored), point it at your item, and run `op run --env-file=op.env -- ./gh-prdash serve` (or `-- gh prdash serve`).
 
 The design is in [docs/](docs/); start with the spec there. `make check` runs lint, workflow checks, the guard, tests and govulncheck.
 
@@ -29,7 +31,7 @@ The config is JSON, read from `-config FILE`, else `$XDG_CONFIG_HOME/prdash/conf
 Automated tests use fakes, so check against live GitHub once:
 
 1. `mkdir -p ~/.config/prdash && cp config.example.json ~/.config/prdash/config.json` (repos: `osquery/osquery`), then `gh auth login`, export `GH_TOKEN`, or set up `op.env`.
-2. `make build && ./gh-prdash` (or `op run --env-file=op.env -- ./gh-prdash`). Without a token it still serves, and the page banner says what to do.
+2. `make build && ./gh-prdash serve` (or `op run --env-file=op.env -- ./gh-prdash serve`). Without a token it still serves, and the page banner says what to do.
 3. The page loads within a few seconds, and the PR count matches `gh pr list -R osquery/osquery --limit 500 | wc -l`.
 4. Your own reviewed PRs land in the expected lanes (spot-check 3 against GitHub).
 5. The CLA column shows the `EasyCLA` status.

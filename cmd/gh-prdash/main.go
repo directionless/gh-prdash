@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -32,15 +33,49 @@ func main() {
 
 // run is main without the exit, so tests can drive the flags.
 func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		printHelp(stdout)
+		return 0
+	}
+	switch args[0] {
+	case "serve":
+		return runServe(args[1:], stdout, stderr)
+	case "review":
+		return runReview(args[1:], stdout, stderr)
+	case "help":
+		printHelp(stdout)
+		return 0
+	}
+	if strings.HasPrefix(args[0], "-") {
+		return runTop(args, stdout, stderr)
+	}
+	fmt.Fprintf(stderr, "unknown command %q\n\n", args[0])
+	printHelp(stderr)
+	return 2
+}
+
+func printHelp(w io.Writer) {
+	fmt.Fprintf(w, `%s
+
+Usage:
+  %[2]s serve [-config FILE] [-debug] [-no-open]   run the dashboard
+  %[2]s review [flags] <PR>                        review a pull request with LLM engines and personas
+  %[2]s help                                       show this help
+  %[2]s -version                                   print the version and exit
+  %[2]s -check-config [-config FILE]               validate the config, print "config ok" and exit
+`, buildinfo.String(name), name)
+}
+
+// runTop handles the flags that come before any subcommand.
+func runTop(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	showVersion := fs.Bool("version", false, "print the version and exit")
-	debug := fs.Bool("debug", false, "log every GitHub request (method, URL, status, duration; never headers) and every local request (Authorization redacted)")
-	configPath := fs.String("config", "", "config file (default $XDG_CONFIG_HOME/prdash/config.json or ~/.config/prdash/config.json)")
+	configPath := fs.String("config", "", configUsage)
 	checkConfig := fs.Bool("check-config", false, "validate the config, print \"config ok\" and exit")
-	noOpen := fs.Bool("no-open", false, "do not open the dashboard in a browser")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "%s\n\nUsage: %s [flags]\n\n", buildinfo.String(name), name)
+		printHelp(stderr)
+		fmt.Fprintln(stderr)
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -49,30 +84,71 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
+	if fs.NArg() > 0 {
+		fs.Usage()
+		return 2
+	}
 	if *showVersion {
 		fmt.Fprintln(stdout, buildinfo.String(name))
 		return 0
 	}
+	if !*checkConfig {
+		fs.Usage()
+		return 2
+	}
+	logger := newLogger(stderr, false)
+	if _, ok := loadConfig(*configPath, logger); !ok {
+		return 1
+	}
+	fmt.Fprintln(stdout, "config ok")
+	return 0
+}
 
-	logger := newLogger(stderr, *debug)
-	slog.SetDefault(logger)
+const configUsage = "config file (default $XDG_CONFIG_HOME/prdash/config.json or ~/.config/prdash/config.json)"
 
-	path := *configPath
+// loadConfig loads the config at path (or the default path), logging why not.
+func loadConfig(path string, logger *slog.Logger) (*config.Config, bool) {
 	if path == "" {
 		var err error
 		if path, err = config.DefaultPath(); err != nil {
 			logger.Error("finding config", "err", err)
-			return 1
+			return nil, false
 		}
 	}
 	cfg, err := config.Load(path)
 	if err != nil {
 		logger.Error("loading config (see config.example.json in the repository for a template)", "path", path, "err", err)
-		return 1
+		return nil, false
 	}
-	if *checkConfig {
-		fmt.Fprintln(stdout, "config ok")
-		return 0
+	return cfg, true
+}
+
+func runServe(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet(name+" serve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	debug := fs.Bool("debug", false, "log every GitHub request (method, URL, status, duration; never headers) and every local request (Authorization redacted)")
+	configPath := fs.String("config", "", configUsage)
+	noOpen := fs.Bool("no-open", false, "do not open the dashboard in a browser")
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "%s\n\nUsage: %s serve [flags]\n\n", buildinfo.String(name), name)
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fs.Usage()
+		return 2
+	}
+
+	logger := newLogger(stderr, *debug)
+	slog.SetDefault(logger)
+	cfg, ok := loadConfig(*configPath, logger)
+	if !ok {
+		return 1
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
