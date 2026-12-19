@@ -99,3 +99,6 @@ func (s Store) Push(ctx context.Context) error {
 	}
 	return nil
 }
+
+// Root is the clone's directory.
+func (s Store) Root() string { return s.Dir }
