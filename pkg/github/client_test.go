@@ -83,6 +83,13 @@ func TestFetchMapsFields(t *testing.T) {
 		p.Author != "alice" || p.IsDraft || p.Additions != 12 || p.Deletions != 3 || p.HeadSHA != "sha3" || p.ReviewDecision != "" {
 		t.Errorf("scalar fields wrong: %+v", p)
 	}
+	if m := p.Milestone; m.Title != "5.22.0" || m.URL != "https://github.com/o/r/milestone/7" ||
+		!m.DueOn.Equal(time.Date(2027, 1, 15, 8, 0, 0, 0, time.UTC)) {
+		t.Errorf("Milestone = %+v", m)
+	}
+	if m := prs[1].Milestone; m != (Milestone{}) {
+		t.Errorf("no milestone: got %+v", m)
+	}
 	if want := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC); !p.CreatedAt.Equal(want) {
 		t.Errorf("CreatedAt = %v", p.CreatedAt)
 	}

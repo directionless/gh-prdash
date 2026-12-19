@@ -46,6 +46,13 @@ type PR struct {
 	CommitSHAs           []string // last 100 commit oids, oldest first
 	Reviews              []Review // oldest first
 	Checks               []Check
+	Milestone            Milestone // zero when the PR has none
+}
+
+// Milestone is the milestone a PR is filed under.
+type Milestone struct {
+	Title, URL string
+	DueOn      time.Time // zero when it has no due date
 }
 
 // PRMeta is the metadata of one pull request, open or not.

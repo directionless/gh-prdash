@@ -233,7 +233,12 @@ type prNode struct {
 	ReviewDecision *string   `json:"reviewDecision"`
 	HeadRefOid     string    `json:"headRefOid"`
 	Author         *login    `json:"author"`
-	Commits        struct {
+	Milestone      *struct {
+		Title string     `json:"title"`
+		URL   string     `json:"url"`
+		DueOn *time.Time `json:"dueOn"`
+	} `json:"milestone"`
+	Commits struct {
 		Nodes []oidNode `json:"nodes"`
 	} `json:"commits"`
 	Reviews struct {
@@ -313,6 +318,12 @@ func convertPR(repo string, n prNode) PR {
 	}
 	if n.ReviewDecision != nil {
 		pr.ReviewDecision = *n.ReviewDecision
+	}
+	if m := n.Milestone; m != nil {
+		pr.Milestone = Milestone{Title: m.Title, URL: m.URL}
+		if m.DueOn != nil {
+			pr.Milestone.DueOn = *m.DueOn
+		}
 	}
 	for _, cn := range n.Commits.Nodes {
 		pr.CommitSHAs = append(pr.CommitSHAs, cn.Commit.Oid)

@@ -341,3 +341,23 @@ func TestPageCopilotStaleSortsAsNeedsReview(t *testing.T) {
 		}
 	}
 }
+
+func TestPageMilestone(t *testing.T) {
+	a := wpr(1, "x")
+	a.Milestone = github.Milestone{Title: "5.22.0", URL: "https://github.com/o/r/milestone/7", DueOn: time.Date(2027, 1, 15, 8, 0, 0, 0, time.UTC)}
+	b := wpr(2, "x")
+	b.Milestone = github.Milestone{Title: "someday", URL: "https://github.com/o/r/milestone/8"}
+	h, _ := pageFor(t, oneRepoCfg(), nil, a, b, wpr(3, "x"))
+	body := getPage(t, h)
+	for _, want := range []string{
+		`<a class="pill n" href="https://github.com/o/r/milestone/7" title="milestone 5.22.0, due 2027-01-15">⚑ 5.22.0</a>`,
+		`<a class="pill n" href="https://github.com/o/r/milestone/8" title="milestone someday">⚑ someday</a>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if c := strings.Count(body, "⚑"); c != 4 { // PRs 1 and 2, in both the lane and the flat view
+		t.Errorf("milestone marks = %d, want 4", c)
+	}
+}

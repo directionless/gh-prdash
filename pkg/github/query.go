@@ -9,6 +9,7 @@ const pullRequestsQuery = `query($owner: String!, $name: String!, $cursor: Strin
       nodes {
         number title url createdAt isDraft additions deletions reviewDecision headRefOid
         author { login }
+        milestone { title url dueOn }
         commits(last: 100) { nodes { commit { oid } } }
         reviews(last: 100) {
           nodes { author { login __typename } state body url submittedAt commit { oid } }

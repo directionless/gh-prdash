@@ -5,6 +5,7 @@
       "number":101,"title":"Fix the thing","url":"https://github.com/o/r/pull/101",
       "createdAt":"2026-12-01T10:00:00Z","isDraft":false,"additions":12,"deletions":3,
       "reviewDecision":null,"headRefOid":"sha3",
+      "milestone":{"title":"5.22.0","url":"https://github.com/o/r/milestone/7","dueOn":"2027-01-15T08:00:00Z"},
       "author":{"login":"alice"},
       "commits":{"nodes":[{"commit":{"oid":"sha1"}},{"commit":{"oid":"sha2"}},{"commit":{"oid":"sha3"}}]},
       "reviews":{"nodes":[
@@ -21,7 +22,7 @@
     {
       "number":102,"title":"Ghost PR","url":"https://github.com/o/r/pull/102",
       "createdAt":"2026-12-03T10:00:00Z","isDraft":true,"additions":1,"deletions":0,
-      "reviewDecision":"APPROVED","headRefOid":"shaa",
+      "reviewDecision":"APPROVED","headRefOid":"shaa","milestone":null,
       "author":null,
       "commits":{"nodes":[{"commit":{"oid":"shaa"}}]},
       "reviews":{"nodes":[
