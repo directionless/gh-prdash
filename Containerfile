@@ -19,7 +19,10 @@ RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
 
 # /work is where prdash mounts the throwaway clone. The base image's non-root
 # "node" user (uid 1000) runs everything, with its own writable HOME (set by the base image) for Claude
-# Code's config and a writable /tmp.
-RUN mkdir -p /work && chown node:node /work
+# Code's config and a writable /tmp. The mounted clone's owner is the host
+# user's uid, so git would refuse it as "dubious ownership" without the
+# safe.directory entry.
+RUN mkdir -p /work && chown node:node /work \
+    && git config --system --add safe.directory /work
 USER node
 WORKDIR /work
