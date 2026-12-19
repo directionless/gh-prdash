@@ -7,3 +7,4 @@ dist/
 /config.json
 # Controller scratch: plans, briefs and reports.
 .superpowers/
+/personas/
