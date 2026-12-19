@@ -48,6 +48,8 @@ them.
 - Posting anything to GitHub.
 - Engines other than Claude Code. The config allows more engines, but only
   `claude` ships, tested.
+- "Decider" models (such as jev) that return a small decision rather than
+  prose. They fit the engine abstraction as another engine when wanted.
 - Picking the final persona set. A few starters ship; the real set is the
   reviewer's to work out.
 
