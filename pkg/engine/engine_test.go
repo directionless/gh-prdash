@@ -30,7 +30,7 @@ func TestResolve(t *testing.T) {
 	}
 	c := got[0]
 	if c.Name != "claude" || c.Sandbox != "container" || c.Image != "prdash-engine:latest" ||
-		c.Runtime != "container" || !c.Builtin || c.Model != "" {
+		c.Runtime != "container" || !c.Builtin || c.Model != "" || c.Jobs != 1 {
 		t.Errorf("built-in = %+v", c)
 	}
 	if !slices.Equal(c.Command, claudeFlags) {
@@ -42,8 +42,11 @@ func TestResolve(t *testing.T) {
 
 	got = Resolve([]config.Engine{
 		{Name: "ollama", Model: "llama3", Command: []string{"ollama", "run", "llama3"}},
-		{Name: "claude", Sandbox: "none", Model: "opus", RepoArgs: []string{"--x"}},
+		{Name: "claude", Sandbox: "none", Model: "opus", RepoArgs: []string{"--x"}, Jobs: 2},
 	})
+	if got[0].Jobs != 2 || got[1].Jobs != 1 {
+		t.Errorf("jobs = %d, %d, want 2, 1", got[0].Jobs, got[1].Jobs)
+	}
 	if len(got) != 2 {
 		t.Fatalf("Resolve = %+v, want two engines", got)
 	}

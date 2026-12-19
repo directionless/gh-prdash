@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -20,7 +21,7 @@ func write(t *testing.T, dir, name, content string) string {
 
 func TestLoadFile(t *testing.T) {
 	dir := t.TempDir()
-	raw := "---\ndescription: checks things\ncontext: repo\n---\n\nLook hard.\n\n"
+	raw := "---\ndescription: checks things\ncontext: repo\nengines: codex, claude\n---\n\nLook hard.\n\n"
 	p, err := LoadFile(write(t, dir, "sec.md", raw))
 	if err != nil {
 		t.Fatal(err)
@@ -28,9 +29,10 @@ func TestLoadFile(t *testing.T) {
 	sum := sha256.Sum256([]byte(raw))
 	want := Persona{
 		Name: "sec", Description: "checks things", Context: ContextRepo,
-		Body: "Look hard.", Rev: hex.EncodeToString(sum[:])[:12],
+		Engines: []string{"codex", "claude"},
+		Body:    "Look hard.", Rev: hex.EncodeToString(sum[:])[:12],
 	}
-	if p != want {
+	if !reflect.DeepEqual(p, want) {
 		t.Fatalf("got %+v\nwant %+v", p, want)
 	}
 
@@ -38,7 +40,7 @@ func TestLoadFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Context != ContextDiff || p.Body != "Just a body." || p.Description != "" {
+	if p.Context != ContextDiff || p.Body != "Just a body." || p.Description != "" || p.Engines != nil {
 		t.Fatalf("got %+v", p)
 	}
 }
@@ -49,6 +51,8 @@ func TestLoadFileErrors(t *testing.T) {
 		"bad context":  {"ok.md", "---\ncontext: both\n---\nx\n"},
 		"bad name":     {"Bad.md", "x\n"},
 		"unterminated": {"u.md", "---\ndescription: x\n"},
+		"bad engine":   {"e.md", "---\nengines: claude, Codex\n---\nx\n"},
+		"dup engine":   {"d.md", "---\nengines: claude,claude\n---\nx\n"},
 	} {
 		_, err := LoadFile(write(t, dir, tc.file, tc.content))
 		if err == nil || !strings.Contains(err.Error(), tc.file) {

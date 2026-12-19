@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -30,7 +31,10 @@ const (
 type Persona struct {
 	Name, Description string
 	Context           Context
-	Body              string
+	// Engines are the engines that may run this persona, most preferred
+	// first; nil means any.
+	Engines []string
+	Body    string
 	// Rev is the first 12 hex characters of the SHA-256 of the file's bytes.
 	Rev string
 }
@@ -58,14 +62,39 @@ func LoadFile(path string) (Persona, error) {
 	default:
 		return Persona{}, fmt.Errorf("persona file %s: context %q must be diff or repo", base, ctx)
 	}
+	engines, err := parseEngines(fields["engines"])
+	if err != nil {
+		return Persona{}, fmt.Errorf("persona file %s: %w", base, err)
+	}
 	sum := sha256.Sum256(data)
 	return Persona{
 		Name:        name,
 		Description: fields["description"],
 		Context:     ctx,
+		Engines:     engines,
 		Body:        strings.TrimSpace(body),
 		Rev:         hex.EncodeToString(sum[:])[:12],
 	}, nil
+}
+
+// parseEngines splits a comma-separated engine list. Whether each engine is
+// configured is checked when a review runs.
+func parseEngines(s string) ([]string, error) {
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	var out []string
+	for _, n := range strings.Split(s, ",") {
+		n = strings.TrimSpace(n)
+		if !config.ValidName(n) {
+			return nil, fmt.Errorf("engine %q must match ^[a-z0-9][a-z0-9_-]*$", n)
+		}
+		if slices.Contains(out, n) {
+			return nil, fmt.Errorf("engine %q listed twice", n)
+		}
+		out = append(out, n)
+	}
+	return out, nil
 }
 
 // LoadDir loads every *.md file in dir, sorted by name.

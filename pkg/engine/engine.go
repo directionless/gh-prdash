@@ -38,6 +38,7 @@ type Engine struct {
 	Name, Model, Sandbox, Runtime, Image string
 	Command, DiffArgs, RepoArgs          []string
 	Builtin                              bool // the built-in claude (tool args derived from Sandbox)
+	Jobs                                 int  // reviews run at once, at least 1
 }
 
 // Resolve returns the built-in claude engine first, overridden by a config
@@ -50,6 +51,7 @@ func Resolve(cfg []config.Engine) []Engine {
 		Image:   defaultImage,
 		Command: slices.Clone(builtinCommand),
 		Builtin: true,
+		Jobs:    1,
 	}
 	var others []Engine
 	for _, c := range cfg {
@@ -59,6 +61,7 @@ func Resolve(cfg []config.Engine) []Engine {
 				Command:  slices.Clone(c.Command),
 				DiffArgs: slices.Clone(c.DiffArgs),
 				RepoArgs: slices.Clone(c.RepoArgs),
+				Jobs:     c.Jobs,
 			}))
 			continue
 		}
@@ -66,6 +69,7 @@ func Resolve(cfg []config.Engine) []Engine {
 		claude.Sandbox = orDefault(c.Sandbox, claude.Sandbox)
 		claude.Runtime = orDefault(c.Runtime, claude.Runtime)
 		claude.Image = orDefault(c.Image, claude.Image)
+		claude.Jobs = max(c.Jobs, 1)
 		if len(c.Command) > 0 {
 			claude.Command = slices.Clone(c.Command)
 		}
@@ -87,6 +91,7 @@ func withDefaults(e Engine) Engine {
 	e.Sandbox = orDefault(e.Sandbox, SandboxContainer)
 	e.Runtime = orDefault(e.Runtime, defaultRuntime)
 	e.Image = orDefault(e.Image, defaultImage)
+	e.Jobs = max(e.Jobs, 1)
 	return e
 }
 

@@ -20,6 +20,8 @@ const (
 	defaultRefreshMins  = 5
 	defaultReviewMins   = 10
 	builtinEngine       = "claude"
+	// maxJobs caps one engine's concurrent reviews. Each is a container.
+	maxJobs = 16
 )
 
 // nameRE has no ".", so a review's file name, <engine>.<persona>.<sha>.md,
@@ -39,6 +41,7 @@ type Engine struct {
 	RepoArgs       []string
 	Sandbox        string // "container" | "none" | "" (engine default)
 	Runtime, Image string // "" = defaults
+	Jobs           int    // reviews run at once; 0 = default (1)
 }
 
 // Repo is one watched repository.
@@ -77,6 +80,7 @@ type rawEngine struct {
 	Sandbox  string   `json:"sandbox"`
 	Runtime  string   `json:"runtime"`
 	Image    string   `json:"image"`
+	Jobs     int      `json:"jobs"`
 }
 
 type rawRepo struct {
@@ -253,6 +257,9 @@ func validateEngines(engines []Engine) error {
 		case "", "container", "none":
 		default:
 			return fmt.Errorf("engine %q: sandbox %q must be \"container\" or \"none\"", e.Name, e.Sandbox)
+		}
+		if e.Jobs < 0 || e.Jobs > maxJobs {
+			return fmt.Errorf("engine %q: jobs must be between 1 and %d", e.Name, maxJobs)
 		}
 		if e.Name != builtinEngine && len(e.Command) == 0 {
 			return fmt.Errorf("engine %q: command is required", e.Name)

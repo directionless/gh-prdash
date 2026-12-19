@@ -181,6 +181,8 @@ func TestEngineValidation(t *testing.T) {
 		"no command":    {`"engines":[{"name":"ollama"}]`, "ollama"},
 		"zero timeout":  {`"review_timeout_minutes":0`, "review_timeout_minutes"},
 		"claude no cmd": {`"engines":[{"name":"claude","sandbox":"vm"}]`, "vm"},
+		"negative jobs": {`"engines":[{"name":"claude","jobs":-1}]`, "jobs"},
+		"too many jobs": {`"engines":[{"name":"claude","jobs":17}]`, "jobs"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -192,6 +194,16 @@ func TestEngineValidation(t *testing.T) {
 				t.Errorf("error %q does not mention %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestEngineJobs(t *testing.T) {
+	cfg, err := Load(writeConfig(t, `{"repos":[{"repo":"a/b"}],"engines":[{"name":"claude","jobs":2}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Engines[0].Jobs != 2 {
+		t.Fatalf("jobs = %d, want 2", cfg.Engines[0].Jobs)
 	}
 }
 
