@@ -52,6 +52,9 @@ var funcs = template.FuncMap{
 		}
 		return fmt.Sprintf("%dd", days)
 	},
+	// ageKey sorts by when the PR was opened, newest first, so PRs opened
+	// the same day still sort by age instead of tying on whole days.
+	"ageKey": func(t time.Time) int64 { return -t.Unix() },
 	// statusKey sorts a check that never reported with the failures: an
 	// EasyCLA that posted no status, or CI whose workflows never ran, needs
 	// the same attention as a red one.

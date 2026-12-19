@@ -389,3 +389,27 @@ func TestPageFlatLaneColumn(t *testing.T) {
 		}
 	}
 }
+
+// Two PRs opened the same day show the same whole-day age, but must still
+// sort by when they were opened rather than tie.
+func TestPageAgeSortsWithinADay(t *testing.T) {
+	older, newer := wpr(1, "x"), wpr(2, "x")
+	older.CreatedAt = fixedNow().Add(-30 * time.Hour)
+	newer.CreatedAt = fixedNow().Add(-26 * time.Hour)
+	h, _ := pageFor(t, oneRepoCfg(), nil, older, newer)
+	body := getPage(t, h)
+	key := func(n int) int64 {
+		m := regexp.MustCompile(`data-sort-pr="` + itoa(n) + `"[^>]*data-sort-age="(-?\d+)"`).FindStringSubmatch(body)
+		if m == nil {
+			t.Fatalf("PR %d: no age sort key", n)
+		}
+		v, err := strconv.ParseInt(m[1], 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if !(key(2) < key(1)) {
+		t.Errorf("newer key %d, older key %d; want newer < older", key(2), key(1))
+	}
+}
