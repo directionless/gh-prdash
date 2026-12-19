@@ -29,7 +29,8 @@ type Deps struct {
 		Sync(ctx context.Context) error
 		Commit(ctx context.Context, rel string, data []byte, msg string) error
 		Push(ctx context.Context) error
-		Root() string // the clone's directory
+		Ahead(ctx context.Context) (int, error) // commits Push would send
+		Root() string                           // the clone's directory
 	}
 	Exec engine.Exec
 	Now  func() time.Time
@@ -89,7 +90,9 @@ func selectNamed[T any](kind string, items []T, names []string, name func(T) str
 // Run reviews one PR with every selected persona and engine pair, one at a
 // time. A failed pair is recorded in the results and doesn't stop the rest;
 // the returned error is for problems that stop the whole run, or a failed
-// push (the commits are kept locally).
+// push (the commits are kept locally). Pairs already reviewed at the head
+// are skipped (unless o.Force); when every pair is, nothing is fetched. Any
+// unpushed commits, this run's or an earlier one's, are pushed at the end.
 func Run(ctx context.Context, d Deps, key reviews.PRKey, personas []persona.Persona, engines []engine.Engine, o Options) ([]Result, error) {
 	ps, err := selectNamed("persona", personas, o.Personas, func(p persona.Persona) string { return p.Name })
 	if err != nil {
@@ -111,43 +114,104 @@ func Run(ctx context.Context, d Deps, key reviews.PRKey, personas []persona.Pers
 	if err := d.Store.Sync(ctx); err != nil {
 		return nil, fmt.Errorf("sync review store: %w", err)
 	}
+
+	// Decide every pair before any work, so a run with nothing to review
+	// fetches nothing.
+	type pair struct {
+		p    persona.Persona
+		e    engine.Engine
+		done *Result // already decided: skipped, or failed the check
+	}
+	var pairs []pair
+	work := false
+	for _, p := range ps {
+		for _, e := range es {
+			r := existing(d, key, meta.HeadSHA, p, e, o.Force)
+			pairs = append(pairs, pair{p: p, e: e, done: r})
+			if r == nil {
+				work = true
+			}
+		}
+	}
+
 	ref := gitx.PRRef{
 		Host: key.Host, Owner: key.Owner, Repo: key.Repo, Number: key.Number,
 		BaseRef: meta.BaseRef, HeadSHA: meta.HeadSHA,
 		CloneURL: fmt.Sprintf("https://%s/%s/%s.git", key.Host, key.Owner, key.Repo),
 	}
-	diff, err := d.Repos.Prepare(ctx, ref)
-	if err != nil {
-		return nil, fmt.Errorf("prepare repo: %w", err)
-	}
-	parent, err := os.MkdirTemp("", "prdash-review-*")
-	if err != nil {
-		return nil, fmt.Errorf("create temp directory: %w", err)
-	}
-	defer func() { _ = os.RemoveAll(parent) }()
-
-	var results []Result
-	committed := 0
-	for _, p := range ps {
-		for _, e := range es {
-			if ctx.Err() != nil {
-				return results, fmt.Errorf("review stopped: %w", ctx.Err())
-			}
-			r := runPair(ctx, d, key, meta, ref, diff, parent, p, e, o)
-			if r.Status == StatusDone {
-				committed++
-			}
-			results = append(results, r)
-			line(d, r, meta.HeadSHA)
+	var diff, parent string
+	if work {
+		if diff, err = d.Repos.Prepare(ctx, ref); err != nil {
+			return nil, fmt.Errorf("prepare repo: %w", err)
 		}
+		if parent, err = os.MkdirTemp("", "prdash-review-*"); err != nil {
+			return nil, fmt.Errorf("create temp directory: %w", err)
+		}
+		defer func() { _ = os.RemoveAll(parent) }()
 	}
-	if committed == 0 {
-		return results, nil
+	var results []Result
+	for _, pr := range pairs {
+		if ctx.Err() != nil {
+			return results, stopped(ctx, d)
+		}
+		r := pr.done
+		if r == nil {
+			res := runPair(ctx, d, key, meta, ref, diff, parent, pr.p, pr.e, o)
+			r = &res
+		}
+		results = append(results, *r)
+		line(d, *r, meta.HeadSHA)
+	}
+	if ctx.Err() != nil {
+		return results, stopped(ctx, d)
+	}
+	return results, pushAhead(ctx, d)
+}
+
+// existing returns the pair's result when it needs no run: skipped because
+// a review of this head exists (unless force), or failed because that
+// couldn't be checked. It returns nil when the pair should run.
+func existing(d Deps, key reviews.PRKey, head string, p persona.Persona, e engine.Engine, force bool) *Result {
+	if force {
+		return nil
+	}
+	rel := reviews.Path(key, e.Name, p.Name, head)
+	_, err := os.Stat(filepath.Join(d.Store.Root(), filepath.FromSlash(rel)))
+	switch {
+	case err == nil:
+		return &Result{Engine: e.Name, Persona: p.Name, Status: StatusSkipped}
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	default:
+		return &Result{Engine: e.Name, Persona: p.Name, Status: StatusFailed, Err: fmt.Errorf("check for existing review: %w", err)}
+	}
+}
+
+// pushAhead pushes when the clone has commits the remote lacks: this run's,
+// or ones an earlier run committed but failed to push.
+func pushAhead(ctx context.Context, d Deps) error {
+	n, err := d.Store.Ahead(ctx)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
 	}
 	if err := d.Store.Push(ctx); err != nil {
-		return results, fmt.Errorf("push review store (the reviews are committed locally and the next run will push them): %w", err)
+		return fmt.Errorf("push review store (the reviews are committed locally and the next run will push them): %w", err)
 	}
-	return results, nil
+	return nil
+}
+
+// stopped is the error for a run whose context ended. Commits are not
+// pushed then; the error says so when there are any.
+func stopped(ctx context.Context, d Deps) error {
+	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if n, err := d.Store.Ahead(actx); err == nil && n > 0 {
+		return fmt.Errorf("review stopped (%d unpushed review commit(s) are kept locally and the next run pushes them): %w", n, ctx.Err())
+	}
+	return fmt.Errorf("review stopped: %w", ctx.Err())
 }
 
 func line(d Deps, r Result, head string) {
@@ -172,14 +236,6 @@ func runPair(ctx context.Context, d Deps, key reviews.PRKey, meta github.PRMeta,
 		return res
 	}
 	rel := reviews.Path(key, e.Name, p.Name, meta.HeadSHA)
-	if !o.Force {
-		if _, err := os.Stat(filepath.Join(d.Store.Root(), filepath.FromSlash(rel))); err == nil {
-			res.Status = StatusSkipped
-			return res
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return fail(fmt.Errorf("check for existing review: %w", err))
-		}
-	}
 	prompt, truncated := BuildPrompt(meta, diff, p)
 	req := engine.Request{Prompt: prompt, Context: p.Context}
 	if p.Context == persona.ContextRepo {

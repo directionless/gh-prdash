@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -98,6 +99,28 @@ func (s Store) Push(ctx context.Context) error {
 		return fmt.Errorf("push review store: %w", err)
 	}
 	return nil
+}
+
+// Ahead counts the commits that Push would send: those past the upstream, or
+// every commit when the branch has no upstream yet (never pushed). An empty
+// clone is 0 ahead.
+func (s Store) Ahead(ctx context.Context) (int, error) {
+	if _, err := Run(ctx, s.Dir, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+		return 0, nil // no commits yet
+	}
+	rng := "@{upstream}..HEAD"
+	if _, err := Run(ctx, s.Dir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"); err != nil {
+		rng = "HEAD" // no upstream: never pushed
+	}
+	out, err := Run(ctx, s.Dir, "rev-list", "--count", rng)
+	if err != nil {
+		return 0, fmt.Errorf("count unpushed store commits: %w", err)
+	}
+	n, err := strconv.Atoi(out)
+	if err != nil {
+		return 0, fmt.Errorf("count unpushed store commits: %q: %w", out, err)
+	}
+	return n, nil
 }
 
 // Root is the clone's directory.

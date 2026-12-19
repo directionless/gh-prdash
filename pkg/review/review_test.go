@@ -44,13 +44,22 @@ type fakeStore struct {
 	commits []commit
 	pushes  int
 	pushErr error
+	ahead   int // unpushed commits
 }
 
-func (s *fakeStore) Sync(context.Context) error { return nil }
-func (s *fakeStore) Root() string               { return s.root }
-func (s *fakeStore) Push(context.Context) error { s.pushes++; return s.pushErr }
+func (s *fakeStore) Sync(context.Context) error         { return nil }
+func (s *fakeStore) Root() string                       { return s.root }
+func (s *fakeStore) Ahead(context.Context) (int, error) { return s.ahead, nil }
+func (s *fakeStore) Push(context.Context) error {
+	s.pushes++
+	if s.pushErr == nil {
+		s.ahead = 0
+	}
+	return s.pushErr
+}
 func (s *fakeStore) Commit(_ context.Context, rel string, data []byte, msg string) error {
 	s.commits = append(s.commits, commit{rel, msg, string(data)})
+	s.ahead++
 	return nil
 }
 
@@ -134,12 +143,23 @@ func TestRunSkipsExistingAndForce(t *testing.T) {
 	if err != nil || res[0].Status != StatusSkipped || len(e.store.commits) != 0 || e.store.pushes != 0 {
 		t.Fatalf("%+v %v commits %d pushes %d", res, err, len(e.store.commits), e.store.pushes)
 	}
+	if e.repos.prepared != 0 {
+		t.Fatalf("all pairs skipped but the repo was prepared %d times", e.repos.prepared)
+	}
 	if !strings.Contains(e.out.String(), "fake·slop: skipped (already reviewed at 01234567)") {
 		t.Fatalf("output: %q", e.out.String())
 	}
+
+	// An earlier run's push failed: this all-skipped run pushes it.
+	e.store.ahead = 1
+	res, err = Run(t.Context(), e.d, key, ps, []engine.Engine{eng}, Options{})
+	if err != nil || res[0].Status != StatusSkipped || e.store.pushes != 1 || e.store.ahead != 0 || e.repos.prepared != 0 {
+		t.Fatalf("ahead: %+v %v pushes %d ahead %d prepared %d", res, err, e.store.pushes, e.store.ahead, e.repos.prepared)
+	}
+
 	res, err = Run(t.Context(), e.d, key, ps, []engine.Engine{eng}, Options{Force: true})
-	if err != nil || res[0].Status != StatusDone || len(e.store.commits) != 1 {
-		t.Fatalf("force: %+v %v", res, err)
+	if err != nil || res[0].Status != StatusDone || len(e.store.commits) != 1 || e.store.pushes != 2 || e.repos.prepared != 1 {
+		t.Fatalf("force: %+v %v pushes %d prepared %d", res, err, e.store.pushes, e.repos.prepared)
 	}
 }
 
@@ -171,11 +191,31 @@ func TestRunNothingOnCancel(t *testing.T) {
 		return "VERDICT: green\nSUMMARY: x\n", ctx.Err()
 	})
 	res, err := Run(ctx, e.d, key, personas()[1:], []engine.Engine{eng}, Options{})
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(err.Error(), "stopped") || strings.Contains(err.Error(), "locally") {
+		t.Fatalf("err: %v", err)
 	}
 	if res[0].Status != StatusFailed || len(e.store.commits) != 0 || e.store.pushes != 0 || e.repos.cleanups != 1 {
 		t.Fatalf("%+v commits %d cleanups %d", res, len(e.store.commits), e.repos.cleanups)
+	}
+}
+
+func TestRunStoppedKeepsCommits(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	n := 0
+	e := newEnv(t, func(ctx context.Context, a []string, d string, env []string, in string) (string, error) {
+		n++
+		if n == 2 {
+			cancel()
+			return "", ctx.Err()
+		}
+		return good(ctx, a, d, env, in)
+	})
+	_, err := Run(ctx, e.d, key, personas(), []engine.Engine{eng}, Options{})
+	if err == nil || !strings.Contains(err.Error(), "stopped") || !strings.Contains(err.Error(), "kept locally and the next run pushes them") {
+		t.Fatalf("err: %v", err)
+	}
+	if len(e.store.commits) != 1 || e.store.pushes != 0 {
+		t.Fatalf("commits %d pushes %d", len(e.store.commits), e.store.pushes)
 	}
 }
 

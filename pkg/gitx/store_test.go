@@ -142,3 +142,33 @@ func TestPushFailureKeepsCommits(t *testing.T) {
 		t.Fatalf("got %q, %v", msg, err)
 	}
 }
+
+func TestStoreAhead(t *testing.T) {
+	remote := bareRemote(t)
+	s := Store{Dir: filepath.Join(t.TempDir(), "s"), URL: remote}
+	if err := s.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ahead := func(want int) {
+		t.Helper()
+		n, err := s.Ahead(t.Context())
+		if err != nil || n != want {
+			t.Fatalf("Ahead = %d, %v; want %d", n, err, want)
+		}
+	}
+	ahead(0) // empty clone
+	if err := s.Commit(t.Context(), "a.md", []byte("a"), "add a"); err != nil {
+		t.Fatal(err)
+	}
+	ahead(1) // no upstream yet
+	if err := s.Push(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ahead(0)
+	for _, n := range []string{"b.md", "c.md"} {
+		if err := s.Commit(t.Context(), n, []byte(n), "add "+n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ahead(2)
+}
