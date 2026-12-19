@@ -202,8 +202,22 @@ func TestEngineJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Engines[0].Jobs != 2 {
+	if cfg.Engines[0].Jobs != 2 || cfg.Engines[0].Off {
 		t.Fatalf("jobs = %d, want 2", cfg.Engines[0].Jobs)
+	}
+	cfg, err = Load(writeConfig(t, `{"repos":[{"repo":"a/b"}],"engines":[{"name":"claude","jobs":0},{"name":"codex"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Engines[0].Off || cfg.Engines[1].Off {
+		t.Fatalf("engines = %+v", cfg.Engines)
+	}
+}
+
+// codex, like claude, has a built-in command.
+func TestCodexNeedsNoCommand(t *testing.T) {
+	if _, err := Load(writeConfig(t, `{"repos":[{"repo":"a/b"}],"engines":[{"name":"codex"}]}`)); err != nil {
+		t.Fatal(err)
 	}
 }
 

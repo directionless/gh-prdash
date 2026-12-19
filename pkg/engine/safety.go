@@ -38,11 +38,11 @@ var allowedTools = map[string]bool{"Read": true, "Grep": true, "Glob": true, "Ba
 var helpOK sync.Map
 
 // Check is the safety check. For every engine in a container, runtime and
-// image must not look like flags. For claude engines (other engines' argv is
-// trusted as written) it checks both contexts' argv against an allowlist,
-// then (once per process per runtime, image and command) that
-// `claude --help` lists the flags the built-in relies on. An engine named
-// claude must run claude. The error says which rule failed.
+// image must not look like flags. For claude and codex engines (other
+// engines' argv is trusted as written) it checks both contexts' argv against
+// an allowlist, then (once per process per runtime, image and command) that
+// the CLI's help lists the flags prdash relies on. An engine named claude
+// must run claude, and one named codex must run codex. The error says which rule failed.
 func (e Engine) Check(ctx context.Context, run Exec) error {
 	if e.Sandbox == SandboxContainer {
 		if e.Runtime == "" || strings.HasPrefix(e.Runtime, "-") {
@@ -52,19 +52,96 @@ func (e Engine) Check(ctx context.Context, run Exec) error {
 			return fmt.Errorf("engine %q: image %q must not be empty or start with -", e.Name, e.Image)
 		}
 	}
-	if !e.IsClaude() {
-		if e.Name == builtinName {
-			return fmt.Errorf("engine %q: an engine named claude must run claude, not %q", e.Name, e.Command)
-		}
+	if e.Name == builtinName && !e.IsClaude() || e.Name == codexName && !e.IsCodex() {
+		return fmt.Errorf("engine %q: an engine named %s must run %s, not %q", e.Name, e.Name, e.Name, e.Command)
+	}
+	var check func([]string) error
+	var help helpCheck
+	switch {
+	case e.IsClaude():
+		check, help = e.checkArgv, claudeHelp
+	case e.IsCodex():
+		check, help = e.checkCodexArgv, codexHelp
+	default:
 		return nil
 	}
 	for _, c := range []persona.Context{persona.ContextDiff, persona.ContextRepo} {
-		if err := e.checkArgv(e.inner(c)); err != nil {
+		if err := check(e.inner(c)); err != nil {
 			return fmt.Errorf("engine %q: %s context: %w", e.Name, c, err)
 		}
 	}
-	if err := e.checkHelp(ctx, run); err != nil {
+	if err := e.checkHelp(ctx, run, help); err != nil {
 		return fmt.Errorf("engine %q: %w", e.Name, err)
+	}
+	return nil
+}
+
+// Codex flags a codex engine may use after "exec"; anything else in its
+// argv is refused. The only argument allowed is a final "-" (the prompt on
+// stdin).
+var (
+	codexBoolFlags = map[string]bool{
+		"--ephemeral": true, "--ignore-user-config": true, "--ignore-rules": true, "--skip-git-repo-check": true,
+		"--dangerously-bypass-approvals-and-sandbox": true,
+	}
+	codexValuedFlags = map[string]bool{"--model": true, "-m": true, "--sandbox": true, "-s": true, "--color": true}
+	// codexRequiredFlags must be in a codex engine's argv: no saved session,
+	// and none of the user's config or rules.
+	codexRequiredFlags = []string{"--ephemeral", "--ignore-user-config", "--ignore-rules"}
+)
+
+// checkCodexArgv checks a codex argv (argv[0] is the command): "exec" first,
+// only allowlisted flags, a final "-" and no other argument, the required
+// flags, and, outside a container, commands sandboxed read-only and
+// codex's sandbox never bypassed.
+func (e Engine) checkCodexArgv(argv []string) error {
+	if len(argv) < 3 || argv[1] != "exec" || argv[len(argv)-1] != "-" {
+		return errors.New(`a codex engine must run "codex exec ... -" (the prompt on stdin)`)
+	}
+	seen := map[string]bool{}
+	var sandboxes []string
+	args := argv[2 : len(argv)-1]
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, val, hasEq := strings.Cut(a, "=")
+		switch {
+		case !strings.HasPrefix(a, "-") || a == "-" || a == "--":
+			return fmt.Errorf("argv contains the argument %q, which is not allowed for a codex engine", a)
+		case codexBoolFlags[a]:
+			seen[a] = true
+		case codexValuedFlags[name]:
+			if !hasEq {
+				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+					return fmt.Errorf("%s needs a value that doesn't start with -", name)
+				}
+				i++
+				val = args[i]
+			}
+			if name == "--sandbox" || name == "-s" {
+				sandboxes = append(sandboxes, val)
+			}
+		default:
+			return fmt.Errorf("argv contains %s, which is not allowed for a codex engine", a)
+		}
+	}
+	for _, f := range codexRequiredFlags {
+		if !seen[f] {
+			return fmt.Errorf("argv lacks %s, which a codex engine must use", f)
+		}
+	}
+	if e.Sandbox == SandboxContainer {
+		return nil
+	}
+	if seen["--dangerously-bypass-approvals-and-sandbox"] {
+		return fmt.Errorf("--dangerously-bypass-approvals-and-sandbox with sandbox %q; it is only allowed in a container", e.Sandbox)
+	}
+	if len(sandboxes) == 0 {
+		return fmt.Errorf("with sandbox %q a codex engine must use --sandbox read-only", e.Sandbox)
+	}
+	for _, s := range sandboxes {
+		if s != "read-only" {
+			return fmt.Errorf("--sandbox %s with sandbox %q; only read-only is allowed outside a container", s, e.Sandbox)
+		}
 	}
 	return nil
 }
@@ -148,19 +225,38 @@ func splitTools(s string) []string {
 	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' })
 }
 
-func (e Engine) checkHelp(ctx context.Context, run Exec) error {
+// helpCheck is how to confirm an engine's CLI supports the flags prdash
+// relies on: the arguments after the command that print help, the flags
+// it must list, and what to say when it doesn't.
+type helpCheck struct {
+	args     []string
+	required []string
+	tooOld   string
+}
+
+var (
+	claudeHelp = helpCheck{[]string{"--help"}, requiredHelpFlags, "Claude Code is too old (update it, or rebuild the engine image)"}
+	codexHelp  = helpCheck{
+		[]string{"exec", "--help"},
+		[]string{"--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox"},
+		"codex is too old (update it, or rebuild the engine image)",
+	}
+)
+
+func (e Engine) checkHelp(ctx context.Context, run Exec, h helpCheck) error {
 	var argv, env []string
-	key := "\x00\x00" + e.Command[0]
+	cmd := append([]string{e.Command[0]}, h.args...)
+	key := "\x00\x00" + strings.Join(cmd, " ")
 	if e.Sandbox == SandboxContainer {
 		name, err := containerName()
 		if err != nil {
 			return err
 		}
-		argv = append(e.containerPrefix(name), e.Image, e.Command[0], "--help")
+		argv = append(append(e.containerPrefix(name), e.Image), cmd...)
 		env = baseEnv(os.Getenv)
-		key = e.Runtime + "\x00" + e.Image + "\x00" + e.Command[0]
+		key = e.Runtime + "\x00" + e.Image + "\x00" + strings.Join(cmd, " ")
 	} else {
-		argv = []string{e.Command[0], "--help"}
+		argv = cmd
 	}
 	if _, ok := helpOK.Load(key); ok {
 		return nil
@@ -169,9 +265,9 @@ func (e Engine) checkHelp(ctx context.Context, run Exec) error {
 	if err != nil {
 		return fmt.Errorf("safety check: %s: %w", strings.Join(argv, " "), err)
 	}
-	for _, f := range requiredHelpFlags {
+	for _, f := range h.required {
 		if !strings.Contains(out, f) {
-			return fmt.Errorf("safety check: `%s --help` doesn't list %s; Claude Code is too old (update it, or rebuild the engine image)", e.Command[0], f)
+			return fmt.Errorf("safety check: `%s` doesn't list %s; %s", strings.Join(cmd, " "), f, h.tooOld)
 		}
 	}
 	helpOK.Store(key, true)

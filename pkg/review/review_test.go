@@ -577,3 +577,26 @@ func TestRunSkipsReviewByOtherEngine(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 }
+
+// An engine with "jobs": 0 runs nothing unless picked by name.
+func TestRunSkipsOffEngine(t *testing.T) {
+	e := newEnv(t, good)
+	off := engineNamed("first", 1)
+	off.Off = true
+	res, err := Run(t.Context(), e.d, []reviews.PRKey{key}, personas(), []engine.Engine{off, engineNamed("second", 1)}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range res {
+		if r.Status != StatusDone || r.Engine != "second" {
+			t.Fatalf("%+v", res)
+		}
+	}
+	if _, err := Run(t.Context(), e.d, []reviews.PRKey{key}, personas(), []engine.Engine{off}, Options{}); err == nil || !strings.Contains(err.Error(), "off") {
+		t.Fatalf("all off: %v", err)
+	}
+	res, err = Run(t.Context(), e.d, []reviews.PRKey{key}, personas(), []engine.Engine{off}, Options{Engines: []string{"first"}, Force: true})
+	if err != nil || len(res) == 0 || res[0].Engine != "first" {
+		t.Fatalf("picked by name: %+v, %v", res, err)
+	}
+}

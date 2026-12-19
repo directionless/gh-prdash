@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -171,7 +172,8 @@ type batch struct {
 
 // Run reviews each PR with every selected persona. Each PR and persona pair
 // is one review, run by one engine: any selected engine the persona allows
-// (all, unless its file lists engines), preferring the ones it lists first.
+// (all, unless its file lists engines), preferring the ones it lists
+// first, or a random one when it lists none.
 // An engine runs up to its Jobs reviews at once. PRs are fetched one at a
 // time, in order, and their reviews queued as soon as each is ready.
 //
@@ -194,6 +196,13 @@ func Run(ctx context.Context, d Deps, keys []reviews.PRKey, personas []persona.P
 	es, err := selectNamed("engine", engines, o.Engines, func(e engine.Engine) string { return e.Name })
 	if err != nil {
 		return nil, err
+	}
+	if len(o.Engines) == 0 {
+		// An engine with "jobs": 0 is off unless picked by name.
+		es = slices.DeleteFunc(es, func(e engine.Engine) bool { return e.Off })
+	}
+	if len(es) == 0 {
+		return nil, errors.New("every engine is off (\"jobs\": 0); pick one with -engine")
 	}
 	allowed, err := allowedEngines(ps, engines, es)
 	if err != nil {
@@ -343,7 +352,13 @@ func (b *batch) queuePR(ctx context.Context, pw *prWork, ps []persona.Persona, a
 			decided = append(decided, *r)
 			continue
 		}
-		units = append(units, &unit{pr: pw, p: p, engines: allowed[p.Name]})
+		engines := slices.Clone(allowed[p.Name])
+		if len(p.Engines) == 0 {
+			// No preference: a random first choice per review. An idle engine
+			// still takes reviews whose first choice is busy.
+			rand.Shuffle(len(engines), func(i, j int) { engines[i], engines[j] = engines[j], engines[i] }) //nolint:gosec // spreading load, not security
+		}
+		units = append(units, &unit{pr: pw, p: p, engines: engines})
 	}
 	b.mu.Lock()
 	for _, r := range decided {

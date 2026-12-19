@@ -1,5 +1,5 @@
-// Package engine runs review engines: the built-in claude engine and any
-// configured ones, in a container sandbox or directly on the host.
+// Package engine runs review engines: the built-in claude engine, the
+// built-in codex engine when configured, and any other configured ones, in a container sandbox or directly on the host.
 package engine
 
 import (
@@ -37,12 +37,14 @@ var builtinCommand = []string{
 type Engine struct {
 	Name, Model, Sandbox, Runtime, Image string
 	Command, DiffArgs, RepoArgs          []string
-	Builtin                              bool // the built-in claude (tool args derived from Sandbox)
+	Builtin                              bool // a built-in command (claude or codex): prdash adds model, tool or sandbox args
 	Jobs                                 int  // reviews run at once, at least 1
+	Off                                  bool // "jobs": 0: not used unless picked with -engine
 }
 
 // Resolve returns the built-in claude engine first, overridden by a config
 // entry named "claude", then the other configured engines in config order.
+// An entry named "codex" with no command gets the built-in codex command.
 func Resolve(cfg []config.Engine) []Engine {
 	claude := Engine{
 		Name:    builtinName,
@@ -56,13 +58,18 @@ func Resolve(cfg []config.Engine) []Engine {
 	var others []Engine
 	for _, c := range cfg {
 		if c.Name != builtinName {
-			others = append(others, withDefaults(Engine{
+			e := Engine{
 				Name: c.Name, Model: c.Model, Sandbox: c.Sandbox, Runtime: c.Runtime, Image: c.Image,
 				Command:  slices.Clone(c.Command),
 				DiffArgs: slices.Clone(c.DiffArgs),
 				RepoArgs: slices.Clone(c.RepoArgs),
 				Jobs:     c.Jobs,
-			}))
+				Off:      c.Off,
+			}
+			if c.Name == codexName && len(c.Command) == 0 {
+				e.Command, e.Builtin = slices.Clone(builtinCodexCommand), true
+			}
+			others = append(others, withDefaults(e))
 			continue
 		}
 		claude.Model = orDefault(c.Model, claude.Model)
@@ -70,6 +77,7 @@ func Resolve(cfg []config.Engine) []Engine {
 		claude.Runtime = orDefault(c.Runtime, claude.Runtime)
 		claude.Image = orDefault(c.Image, claude.Image)
 		claude.Jobs = max(c.Jobs, 1)
+		claude.Off = c.Off
 		if len(c.Command) > 0 {
 			claude.Command = slices.Clone(c.Command)
 		}
@@ -105,16 +113,28 @@ func (e Engine) IsClaude() bool {
 // inner is the engine's own command for ctx, without any container wrapping.
 func (e Engine) inner(ctx persona.Context) []string {
 	argv := slices.Clone(e.Command)
-	if e.Builtin {
+	codex := e.Builtin && e.IsCodex()
+	switch {
+	case codex:
+		if e.Model != "" {
+			argv = append(argv, "--model", e.Model)
+		}
+		argv = append(argv, e.codexSandboxArgs()...)
+	case e.Builtin:
 		if e.Model != "" {
 			argv = append(argv, "--model", e.Model)
 		}
 		argv = append(argv, e.toolArgs(ctx)...)
 	}
 	if ctx == persona.ContextRepo {
-		return append(argv, e.RepoArgs...)
+		argv = append(argv, e.RepoArgs...)
+	} else {
+		argv = append(argv, e.DiffArgs...)
 	}
-	return append(argv, e.DiffArgs...)
+	if codex {
+		argv = append(argv, "-") // the prompt is on stdin
+	}
+	return argv
 }
 
 // toolArgs are the built-in's --tools args: Bash only inside a container.
@@ -135,8 +155,9 @@ func (e Engine) containerPrefix(name string) []string {
 }
 
 // Argv is the full command line for ctx. In a container, workDir (repo
-// context only) is mounted at /work; diff context mounts nothing. The token
-// is passed by name only: its value is in the runtime's environment (Env).
+// context only) is mounted at /work; diff context mounts nothing. Tokens
+// are passed by name only: their values are in the runtime's environment.
+// A codex command runs behind codexSetup, which writes its sign-in file.
 func (e Engine) Argv(ctx persona.Context, workDir, containerName string) []string {
 	if e.Sandbox != SandboxContainer {
 		return e.inner(ctx)
@@ -145,12 +166,18 @@ func (e Engine) Argv(ctx persona.Context, workDir, containerName string) []strin
 	if e.IsClaude() {
 		argv = append(argv, "-e", tokenVar)
 	}
+	if e.IsCodex() {
+		argv = append(argv, "-e", codexAuthVar)
+	}
 	if ctx == persona.ContextRepo && workDir != "" {
 		argv = append(argv, "-v", workDir+":/work", "-w", "/work")
 	} else {
 		argv = append(argv, "-w", "/tmp")
 	}
 	argv = append(argv, e.Image)
+	if e.IsCodex() {
+		argv = append(argv, "sh", "-c", codexSetup, "sh")
+	}
 	return append(argv, e.inner(ctx)...)
 }
 
@@ -160,7 +187,7 @@ var errNoToken = errors.New(tokenVar + " is not set: a container can't reach Cla
 
 // Env is the environment for the engine's process. In a container that is
 // the runtime CLI, which gets PATH, HOME and (for claude) the sign-in token,
-// nothing else. With no sandbox it is nil: inherit the parent environment.
+// nothing else; a codex container's sign-in is added by Run. With no sandbox it is nil: inherit the parent environment.
 func (e Engine) Env(getenv func(string) string) ([]string, error) {
 	if e.Sandbox != SandboxContainer {
 		return nil, nil

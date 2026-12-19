@@ -1,4 +1,4 @@
-# The image prdash runs LLM review engines in: Claude Code plus the tools a
+# The image prdash runs LLM review engines in: Claude Code and codex plus the tools a
 # persona may use on a throwaway clone (git, rg, python3). Build it with
 # `make engine-image`. There is no ENTRYPOINT: prdash passes the command.
 #
@@ -7,14 +7,16 @@
 # change both the tag and the digest here.
 FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 
-# The Claude Code release baked into the image. Bump it deliberately.
+# The Claude Code and codex releases baked into the image. Bump them
+# deliberately.
 ARG CLAUDE_CODE_VERSION=2.1.332
+ARG CODEX_VERSION=0.179.0
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 ripgrep git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
+RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} @openai/codex@${CODEX_VERSION} \
     && npm cache clean --force
 
 # /work is where prdash mounts the throwaway clone. The base image's non-root

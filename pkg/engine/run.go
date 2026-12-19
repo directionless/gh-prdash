@@ -52,14 +52,15 @@ func (e Engine) Run(ctx context.Context, run Exec, req Request) (string, error) 
 	return out, err
 }
 
-// scrub replaces the sign-in token's value in s, when it is long enough to
-// be one.
+// scrub replaces the sign-in tokens' values in s: claude's, and codex's
+// seen this run. Values too short to be tokens are left alone.
 func scrub(s string) string {
-	tok := os.Getenv(tokenVar)
-	if len(tok) < minRedact {
-		return s
+	for _, tok := range append([]string{os.Getenv(tokenVar)}, codexSecretValues()...) {
+		if len(tok) >= minRedact {
+			s = strings.ReplaceAll(s, tok, redacted)
+		}
 	}
-	return strings.ReplaceAll(s, tok, redacted)
+	return s
 }
 
 func (e Engine) runOnce(ctx context.Context, run Exec, req Request) (string, error) {
@@ -72,6 +73,13 @@ func (e Engine) runOnce(ctx context.Context, run Exec, req Request) (string, err
 	env, err := e.Env(os.Getenv)
 	if err != nil {
 		return "", fmt.Errorf("engine %q: %w", e.Name, err)
+	}
+	if e.Sandbox == SandboxContainer && e.IsCodex() {
+		auth, err := codexAuth(ctx, run)
+		if err != nil {
+			return "", fmt.Errorf("engine %q: %w", e.Name, err)
+		}
+		env = append(env, codexAuthVar+"="+auth)
 	}
 	name, err := containerName()
 	if err != nil {

@@ -32,8 +32,8 @@ var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 func ValidName(s string) bool { return nameRE.MatchString(s) }
 
 // Engine is one configured review engine. The built-in claude engine may be
-// configured without a Command (nil), keeping its built-in command; merging
-// with the built-in happens in the engine package.
+// configured without a Command (nil), keeping its built-in command, and so
+// may codex; merging with the built-ins happens in the engine package.
 type Engine struct {
 	Name, Model    string
 	Command        []string
@@ -42,6 +42,7 @@ type Engine struct {
 	Sandbox        string // "container" | "none" | "" (engine default)
 	Runtime, Image string // "" = defaults
 	Jobs           int    // reviews run at once; 0 = default (1)
+	Off            bool   // "jobs": 0 in the config: the engine runs nothing
 }
 
 // Repo is one watched repository.
@@ -80,7 +81,7 @@ type rawEngine struct {
 	Sandbox  string   `json:"sandbox"`
 	Runtime  string   `json:"runtime"`
 	Image    string   `json:"image"`
-	Jobs     int      `json:"jobs"`
+	Jobs     *int     `json:"jobs"`
 }
 
 type rawRepo struct {
@@ -155,7 +156,14 @@ func Load(path string) (*Config, error) {
 	}
 	cfg.PersonasDir = personas
 	for _, re := range raw.Engines {
-		cfg.Engines = append(cfg.Engines, Engine(re))
+		e := Engine{
+			Name: re.Name, Model: re.Model, Command: re.Command, DiffArgs: re.DiffArgs, RepoArgs: re.RepoArgs,
+			Sandbox: re.Sandbox, Runtime: re.Runtime, Image: re.Image,
+		}
+		if re.Jobs != nil {
+			e.Jobs, e.Off = *re.Jobs, *re.Jobs == 0
+		}
+		cfg.Engines = append(cfg.Engines, e)
 	}
 	for _, rr := range raw.Repos {
 		repo, err := parseRepo(rr)
@@ -259,9 +267,9 @@ func validateEngines(engines []Engine) error {
 			return fmt.Errorf("engine %q: sandbox %q must be \"container\" or \"none\"", e.Name, e.Sandbox)
 		}
 		if e.Jobs < 0 || e.Jobs > maxJobs {
-			return fmt.Errorf("engine %q: jobs must be between 1 and %d", e.Name, maxJobs)
+			return fmt.Errorf("engine %q: jobs must be between 0 (off) and %d", e.Name, maxJobs)
 		}
-		if e.Name != builtinEngine && len(e.Command) == 0 {
+		if e.Name != builtinEngine && e.Name != "codex" && len(e.Command) == 0 {
 			return fmt.Errorf("engine %q: command is required", e.Name)
 		}
 	}
