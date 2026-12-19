@@ -24,3 +24,12 @@ const pullRequestsQuery = `query($owner: String!, $name: String!, $cursor: Strin
     }
   }
 }`
+
+const pullRequestQuery = `query($owner: String!, $name: String!, $n: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $n) {
+      number title body url state headRefOid baseRefName
+      author { login }
+    }
+  }
+}`

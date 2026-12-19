@@ -403,3 +403,34 @@ func statusState(state string) CheckState {
 		return CheckFail
 	}
 }
+
+// FetchPR returns the metadata of one pull request, whatever its state.
+func (c *Client) FetchPR(ctx context.Context, owner, name string, number int) (PRMeta, error) {
+	var d struct {
+		Repository *struct {
+			PullRequest *struct {
+				Number      int    `json:"number"`
+				Title       string `json:"title"`
+				Body        string `json:"body"`
+				URL         string `json:"url"`
+				State       string `json:"state"`
+				HeadRefOid  string `json:"headRefOid"`
+				BaseRefName string `json:"baseRefName"`
+				Author      *login `json:"author"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	vars := map[string]any{"owner": owner, "name": name, "n": number}
+	if err := c.do(ctx, pullRequestQuery, vars, &d); err != nil {
+		return PRMeta{}, fmt.Errorf("fetching %s/%s#%d: %w", owner, name, number, err)
+	}
+	if d.Repository == nil || d.Repository.PullRequest == nil {
+		return PRMeta{}, fmt.Errorf("%s/%s#%d not found", owner, name, number)
+	}
+	p := d.Repository.PullRequest
+	return PRMeta{
+		Repo: owner + "/" + name, Number: p.Number, Title: p.Title, Body: p.Body,
+		Author: authorOrGhost(p.Author), URL: p.URL, HeadSHA: p.HeadRefOid,
+		BaseRef: p.BaseRefName, State: p.State,
+	}, nil
+}

@@ -277,3 +277,44 @@ func TestErrorDropsHTMLBody(t *testing.T) {
 		t.Fatalf("err = %q", got)
 	}
 }
+
+func TestFetchPR(t *testing.T) {
+	c, reqs, _ := serve(t, fixture(t, "pr.json"))
+	got, err := c.FetchPR(t.Context(), "osquery", "osquery", 7421)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := PRMeta{
+		Repo: "osquery/osquery", Number: 7421, Title: "tables: add example_table for widgets",
+		Body:    "Adds a new table.\n\n- lists **widgets**\n- see `osquery/tables/example/widgets.cpp`\n",
+		Author:  "alice",
+		URL:     "https://github.com/osquery/osquery/pull/7421",
+		HeadSHA: "0123456789abcdef0123456789abcdef01234567",
+		BaseRef: "master", State: "OPEN",
+	}
+	if got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	if !strings.Contains((*reqs)[0], `"n":7421`) {
+		t.Errorf("request lacks number: %s", (*reqs)[0])
+	}
+}
+
+func TestFetchPRGhostAuthor(t *testing.T) {
+	c, _, _ := serve(t, []byte(`{"data":{"repository":{"pullRequest":{"number":1,"state":"MERGED","author":null}}}}`))
+	got, err := c.FetchPR(t.Context(), "o", "r", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Author != "ghost" || got.State != "MERGED" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestFetchPRNotFound(t *testing.T) {
+	c, _, _ := serve(t, fixture(t, "pr_notfound.json"))
+	_, err := c.FetchPR(t.Context(), "o", "r", 9)
+	if err == nil || !strings.Contains(err.Error(), "o/r#9 not found") {
+		t.Errorf("err = %v, want not found", err)
+	}
+}

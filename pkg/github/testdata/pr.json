@@ -1,0 +1,10 @@
+{"data":{"repository":{"pullRequest":{
+  "number":7421,
+  "title":"tables: add example_table for widgets",
+  "body":"Adds a new table.\n\n- lists **widgets**\n- see `osquery/tables/example/widgets.cpp`\n",
+  "url":"https://github.com/osquery/osquery/pull/7421",
+  "state":"OPEN",
+  "headRefOid":"0123456789abcdef0123456789abcdef01234567",
+  "baseRefName":"master",
+  "author":{"login":"alice"}
+}}}}

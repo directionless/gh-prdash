@@ -47,3 +47,15 @@ type PR struct {
 	Reviews              []Review // oldest first
 	Checks               []Check
 }
+
+// PRMeta is the metadata of one pull request, open or not.
+type PRMeta struct {
+	Repo        string // "owner/name"
+	Number      int
+	Title, Body string
+	Author      string // "ghost" when null
+	URL         string
+	HeadSHA     string
+	BaseRef     string
+	State       string // OPEN | CLOSED | MERGED
+}
