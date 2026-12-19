@@ -46,6 +46,27 @@ func fakeUpstream(t *testing.T) (PRRef, RepoCache) {
 	return pr, RepoCache{Root: t.TempDir()}
 }
 
+func TestPrepareDiffIgnoresUserConfig(t *testing.T) {
+	pr, c := fakeUpstream(t)
+	dir := t.TempDir()
+	ext := filepath.Join(dir, "ext-diff")
+	if err := os.WriteFile(ext, []byte("#!/bin/sh\necho EXTERNAL\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	global := filepath.Join(dir, "gitconfig")
+	if err := os.WriteFile(global, []byte("[diff]\n\texternal = "+ext+"\n[color]\n\tdiff = always\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	diff, err := c.Prepare(t.Context(), pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(diff, "EXTERNAL") || strings.Contains(diff, "\x1b[") || !strings.Contains(diff, "\n+pr-added-line") {
+		t.Errorf("diff shaped by user config:\n%q", diff)
+	}
+}
+
 func TestPrepareDiff(t *testing.T) {
 	pr, c := fakeUpstream(t)
 	diff, err := c.Prepare(t.Context(), pr)

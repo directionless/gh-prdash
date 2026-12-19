@@ -102,7 +102,9 @@ func (c RepoCache) Prepare(ctx context.Context, pr PRRef) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("find merge base: %w", err)
 	}
-	diff, err := Run(ctx, dir, "diff", base, pr.HeadSHA)
+	// The user's diff.external, textconv drivers and color settings must not
+	// change the diff the engine reads.
+	diff, err := Run(ctx, dir, "diff", "--no-ext-diff", "--no-textconv", "--no-color", base, pr.HeadSHA)
 	if err != nil {
 		return "", fmt.Errorf("diff PR: %w", err)
 	}
