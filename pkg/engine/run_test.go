@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -158,6 +160,21 @@ func TestRunScrubsToken(t *testing.T) {
 	_, err = e.Run(t.Context(), run, Request{Prompt: "p", Context: persona.ContextDiff})
 	if err == nil || strings.Contains(err.Error(), tok) || !strings.Contains(err.Error(), "leaked [redacted]") {
 		t.Errorf("err = %v, want the token redacted", err)
+	}
+}
+
+func TestOSExecScrubsBeforeTruncating(t *testing.T) {
+	const tok = "sk-ant-oat01-secretvalue-TAILPART"
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", tok)
+	// The token straddles the truncation point: its last 8 bytes fall inside
+	// the kept tail of stderr.
+	script := fmt.Sprintf(`printf '%%s%%s' "$TOK" "$(printf 'x%%.0s' $(seq %d))" >&2; exit 1`, maxStderr-8)
+	_, err := OSExec(t.Context(), []string{"sh", "-c", script}, "", []string{"TOK=" + tok, "PATH=" + os.Getenv("PATH")}, "")
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if strings.Contains(err.Error(), "TAILPART") || strings.Contains(err.Error(), tok) {
+		t.Errorf("token tail leaked: %q", err.Error()[:80])
 	}
 }
 

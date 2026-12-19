@@ -42,16 +42,24 @@ const (
 // output and the error.
 func (e Engine) Run(ctx context.Context, run Exec, req Request) (string, error) {
 	out, err := e.runOnce(ctx, run, req)
-	tok := os.Getenv(tokenVar)
-	if len(tok) < minRedact {
-		return out, err
-	}
-	out = strings.ReplaceAll(out, tok, redacted)
-	if err != nil && strings.Contains(err.Error(), tok) {
-		// A fresh error: wrapping would keep the token reachable via Unwrap.
-		err = errors.New(strings.ReplaceAll(err.Error(), tok, redacted))
+	out = scrub(out)
+	if err != nil {
+		if msg := scrub(err.Error()); msg != err.Error() {
+			// A fresh error: wrapping would keep the token reachable via Unwrap.
+			err = errors.New(msg)
+		}
 	}
 	return out, err
+}
+
+// scrub replaces the sign-in token's value in s, when it is long enough to
+// be one.
+func scrub(s string) string {
+	tok := os.Getenv(tokenVar)
+	if len(tok) < minRedact {
+		return s
+	}
+	return strings.ReplaceAll(s, tok, redacted)
 }
 
 func (e Engine) runOnce(ctx context.Context, run Exec, req Request) (string, error) {
@@ -120,7 +128,9 @@ func containerName() (string, error) {
 	return "prdash-" + hex.EncodeToString(b), nil
 }
 
-// OSExec is the real Exec. Stderr (truncated) is in the error on failure.
+// OSExec is the real Exec. Stderr is in the error on failure, scrubbed of the
+// token and then truncated: truncating first could cut a token in two and
+// leave its tail unredacted.
 func OSExec(ctx context.Context, argv []string, dir string, env []string, stdin string) (string, error) {
 	if len(argv) == 0 {
 		return "", errors.New("exec: empty argv")
@@ -134,7 +144,7 @@ func OSExec(ctx context.Context, argv []string, dir string, env []string, stdin 
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
+		msg := scrub(strings.TrimSpace(stderr.String()))
 		if len(msg) > maxStderr {
 			msg = "..." + msg[len(msg)-maxStderr:]
 		}
