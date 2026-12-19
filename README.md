@@ -26,7 +26,7 @@ The config is JSON, read from `-config FILE`, else `$XDG_CONFIG_HOME/prdash/conf
 - `listen`: the address to serve on. It must be loopback (`127.0.0.1`, `::1` or `localhost`). Default `127.0.0.1:8765`.
 - `refresh_minutes`: how often to refetch from GitHub, at least 1. Default 5.
 - `store`: `{"url": ...}`, the git remote the reviews are committed to. Required for `review`.
-- `personas_dir`: the folder of persona files. Default `personas/` next to the config file.
+- `personas_dir`: the folder of persona files. A relative path is relative to the config file. Default `personas/` next to the config file.
 - `engines`: engine definitions (`name`, `model`, `command`, `diff_args`, `repo_args`, `sandbox` as `container` or `none`, `runtime`, `image`). The built-in `claude` engine is used unless you name it here to override its model or more.
 - `review_timeout_minutes`: how long one engine run may take. Default 10.
 
