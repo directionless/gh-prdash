@@ -22,18 +22,12 @@ const (
 	builtinEngine       = "claude"
 )
 
-var (
-	nameRE       = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-	engineNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_]*$`)
-)
-
-// ValidName reports whether s is a valid persona name.
-func ValidName(s string) bool { return nameRE.MatchString(s) }
-
-// ValidEngineName reports whether s is a valid engine name. Unlike a persona
-// name it has no "-", so a review's file name, <engine>-<persona>-<sha>,
+// nameRE has no ".", so a review's file name, <engine>.<persona>.<sha>.md,
 // splits one way only.
-func ValidEngineName(s string) bool { return engineNameRE.MatchString(s) }
+var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+// ValidName reports whether s is a valid engine or persona name.
+func ValidName(s string) bool { return nameRE.MatchString(s) }
 
 // Engine is one configured review engine. The built-in claude engine may be
 // configured without a Command (nil), keeping its built-in command; merging
@@ -248,8 +242,8 @@ func (c *Config) Validate() error {
 func validateEngines(engines []Engine) error {
 	seen := map[string]bool{}
 	for _, e := range engines {
-		if !ValidEngineName(e.Name) {
-			return fmt.Errorf("engine name %q must match %s", e.Name, engineNameRE)
+		if !ValidName(e.Name) {
+			return fmt.Errorf("engine name %q must match %s", e.Name, nameRE)
 		}
 		if seen[e.Name] {
 			return fmt.Errorf("duplicate engine %q", e.Name)

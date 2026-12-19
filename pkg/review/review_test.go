@@ -131,7 +131,7 @@ func TestRunWritesAndPushes(t *testing.T) {
 		t.Fatalf("commits %d pushes %d prepared %d", len(e.store.commits), e.store.pushes, e.repos.prepared)
 	}
 	c := e.store.commits[0]
-	if c.rel != "reviews/github.com/o/r/5/fake-security-01234567.md" || c.msg != "review: o/r#5 fake·security @01234567" {
+	if c.rel != "reviews/github.com/o/r/5/fake.security.01234567.md" || c.msg != "review: o/r#5 fake·security @01234567" {
 		t.Fatalf("commit: %+v", c)
 	}
 	for _, w := range []string{"persona_rev: rev-sec", "head_sha: " + head, "model: m1", "verdict: yellow", "summary: some concerns", "stuff"} {

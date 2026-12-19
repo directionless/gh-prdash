@@ -20,13 +20,15 @@ func (k PRKey) Dir() string {
 	return path.Join("reviews", k.Host, k.Owner, k.Repo, strconv.Itoa(k.Number))
 }
 
-// Path is the review file's path relative to the store root.
+// Path is the review file's path relative to the store root:
+// <Dir>/<engine>.<persona>.<sha[:8]>.md. Names never contain ".", so the
+// name splits one way only.
 func Path(k PRKey, engine, persona, headSHA string) string {
 	short := headSHA
 	if len(short) > 8 {
 		short = short[:8]
 	}
-	return path.Join(k.Dir(), engine+"-"+persona+"-"+short+".md")
+	return path.Join(k.Dir(), engine+"."+persona+"."+short+".md")
 }
 
 // ReadTree reads every review file under root/reviews. A file that fails to

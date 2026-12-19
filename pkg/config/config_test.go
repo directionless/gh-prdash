@@ -175,7 +175,7 @@ func TestEngineValidation(t *testing.T) {
 	cases := map[string]struct{ body, want string }{
 		"bad name":      {`"engines":[{"name":"../x","command":["x"]}]`, "../x"},
 		"upper name":    {`"engines":[{"name":"Claude"}]`, "Claude"},
-		"dash name":     {`"engines":[{"name":"my-llm","command":["x"]}]`, "my-llm"},
+		"dot name":      {`"engines":[{"name":"my.llm","command":["x"]}]`, "my.llm"},
 		"duplicate":     {`"engines":[{"name":"a","command":["x"]},{"name":"a","command":["x"]}]`, `"a"`},
 		"bad sandbox":   {`"engines":[{"name":"a","command":["x"],"sandbox":"vm"}]`, "vm"},
 		"no command":    {`"engines":[{"name":"ollama"}]`, "ollama"},
@@ -204,19 +204,6 @@ func TestValidName(t *testing.T) {
 	for _, s := range []string{"", "-a", "A", "a/b", "a.b"} {
 		if ValidName(s) {
 			t.Errorf("ValidName(%q) = true", s)
-		}
-	}
-}
-
-func TestValidEngineName(t *testing.T) {
-	for _, s := range []string{"claude", "llama_3", "a1"} {
-		if !ValidEngineName(s) {
-			t.Errorf("ValidEngineName(%q) = false", s)
-		}
-	}
-	for _, s := range []string{"", "a-b", "_a", "A", "a/b", "a.b"} {
-		if ValidEngineName(s) {
-			t.Errorf("ValidEngineName(%q) = true", s)
 		}
 	}
 }

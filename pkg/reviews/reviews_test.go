@@ -68,11 +68,11 @@ func TestWorseFirst(t *testing.T) {
 
 func TestPath(t *testing.T) {
 	got := Path(PRKey{"github.com", "osquery", "osquery", 9438}, "claude", "security", "04980575fb75d5")
-	want := "reviews/github.com/osquery/osquery/9438/claude-security-04980575.md"
+	want := "reviews/github.com/osquery/osquery/9438/claude.security.04980575.md"
 	if got != want {
 		t.Fatalf("got %q want %q", got, want)
 	}
-	if got := Path(PRKey{"h", "o", "r", 1}, "e", "p", "abc"); got != "reviews/h/o/r/1/e-p-abc.md" {
+	if got := Path(PRKey{"h", "o", "r", 1}, "e", "p", "abc"); got != "reviews/h/o/r/1/e.p.abc.md" {
 		t.Fatalf("short sha: %q", got)
 	}
 }

@@ -296,7 +296,7 @@ Layout (the dashboard spec's, with `engine` for `reviewer`; personas no
 longer live in the store):
 
 ```
-reviews/<host>/<owner>/<repo>/<pr-number>/<engine>-<persona>-<short-head-sha>.md
+reviews/<host>/<owner>/<repo>/<pr-number>/<engine>.<persona>.<short-head-sha>.md
 ```
 
 Review file:
@@ -340,9 +340,9 @@ created_at: <RFC3339>
 
 `store.url` is required for `review`; without it, `review` errors and the
 dashboard hides the column. Engine and persona names become file names
-(`<engine>-<persona>-<sha>`): persona names must match
-`^[a-z0-9][a-z0-9_-]*$`, and engine names `^[a-z0-9][a-z0-9_]*$` (no `-`,
-so the file name splits one way only).
+(`<engine>.<persona>.<sha>.md`), so both must match
+`^[a-z0-9][a-z0-9_-]*$`. Names can't contain `.`, so the file name splits
+one way only.
 
 ```json
 {
