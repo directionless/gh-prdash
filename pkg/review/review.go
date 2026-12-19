@@ -237,6 +237,8 @@ func stopped(ctx context.Context, d Deps) error {
 	return fmt.Errorf("review stopped: %w", ctx.Err())
 }
 
+// line prints one pair's outcome. Engine output (summaries, stderr in
+// errors) is untrusted, so control characters are stripped.
 func line(d Deps, r Result, head string) {
 	if d.Out == nil {
 		return
@@ -246,9 +248,9 @@ func line(d Deps, r Result, head string) {
 	case StatusSkipped:
 		_, _ = fmt.Fprintf(d.Out, "%s: skipped (already reviewed at %s)\n", pair, shortSHA(head))
 	case StatusFailed:
-		_, _ = fmt.Fprintf(d.Out, "%s: failed: %v\n", pair, r.Err)
+		_, _ = fmt.Fprintf(d.Out, "%s: failed: %s\n", pair, reviews.StripControl(r.Err.Error()))
 	default:
-		_, _ = fmt.Fprintf(d.Out, "%s: %s — %s\n", pair, r.Verdict, r.Summary)
+		_, _ = fmt.Fprintf(d.Out, "%s: %s — %s\n", pair, r.Verdict, reviews.StripControl(r.Summary))
 	}
 }
 

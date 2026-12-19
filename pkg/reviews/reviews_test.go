@@ -77,6 +77,13 @@ func TestPath(t *testing.T) {
 	}
 }
 
+func TestStripControl(t *testing.T) {
+	in := "a\x1b[2Jb\x07c\r\nd\te\u009bf\x7f"
+	if got, want := StripControl(in), "a[2Jbc d\tef"; got != want {
+		t.Errorf("StripControl(%q) = %q, want %q", in, got, want)
+	}
+}
+
 func TestParseOutput(t *testing.T) {
 	tests := []struct {
 		name, in         string
@@ -91,6 +98,8 @@ func TestParseOutput(t *testing.T) {
 		{"bad verdict", "VERDICT: purple\nSUMMARY: s\n", Unknown, "", "VERDICT: purple\nSUMMARY: s\n"},
 		{"no summary", "VERDICT: green\nnothing\n", Unknown, "", "VERDICT: green\nnothing\n"},
 		{"empty", "", Unknown, "", ""},
+		{"escapes", "VERDICT: green\nSUMMARY: \x1b]0;pwned\x07ok \x1b[31mred\x1b[0m\u009b2J\tdone\n## Details\nd", Green, "]0;pwnedok [31mred[0m2J\tdone", "d"},
+		{"only escapes", "VERDICT: green\nSUMMARY: \x1b\x07\nSUMMARY: real\n", Green, "real", ""},
 	}
 	for _, tt := range tests {
 		v, s, d := ParseOutput(tt.in)

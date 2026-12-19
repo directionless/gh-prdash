@@ -280,3 +280,27 @@ func TestRunStoreBusy(t *testing.T) {
 		t.Fatalf("err %v prepared %d", err, e.repos.prepared)
 	}
 }
+
+func TestRunStripsControlFromOutput(t *testing.T) {
+	n := 0
+	e := newEnv(t, func(context.Context, []string, string, []string, string) (string, error) {
+		n++
+		if n == 1 {
+			return "", errors.New("engine \"fake\": exit 1: \x1b]52;c;cGF5bG9hZA==\x07evil\nmore")
+		}
+		return "VERDICT: green\nSUMMARY: fine \x1b[2J\x1b]0;title\x07now\n", nil
+	})
+	if _, err := Run(t.Context(), e.d, key, personas(), []engine.Engine{eng}, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	out := e.out.String()
+	if strings.ContainsAny(out, "\x1b\x07") || strings.Count(out, "\n") != 2 {
+		t.Fatalf("control characters reached the output: %q", out)
+	}
+	if !strings.Contains(out, "]52;c;cGF5bG9hZA==evil more") || !strings.Contains(out, "fine [2J]0;titlenow") {
+		t.Fatalf("output: %q", out)
+	}
+	if !strings.Contains(e.store.commits[0].data, "summary: fine [2J]0;titlenow") {
+		t.Fatalf("stored summary not clean: %q", e.store.commits[0].data)
+	}
+}

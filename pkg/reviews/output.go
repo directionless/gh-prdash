@@ -1,11 +1,15 @@
 package reviews
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
 
 // ParseOutput finds the output contract in an engine's stdout: a VERDICT line
 // (green, yellow or red), a SUMMARY line, and details after an optional
 // "## Details" heading. Anything else yields Unknown with the whole output as
-// details; a verdict is never guessed.
+// details; a verdict is never guessed. The summary has control characters
+// removed (StripControl): it is printed to terminals.
 func ParseOutput(out string) (v Verdict, summary, details string) {
 	lines := strings.Split(out, "\n")
 	vi := -1
@@ -32,6 +36,7 @@ func ParseOutput(out string) (v Verdict, summary, details string) {
 	}
 	for i := vi + 1; i < len(lines); i++ {
 		val, ok := contractLine(lines[i], "summary")
+		val = strings.TrimSpace(StripControl(val))
 		if !ok || val == "" {
 			continue
 		}
@@ -54,4 +59,21 @@ func contractLine(line, key string) (string, bool) {
 		return "", false
 	}
 	return strings.TrimSpace(l[len(key)+1:]), true
+}
+
+// StripControl makes untrusted text safe to print to a terminal: newlines
+// become spaces and every other control character (escape sequences' ESC,
+// BEL, C1 controls...) except tab is dropped.
+func StripControl(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n':
+			return ' '
+		case r == '\t':
+			return r
+		case unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, s)
 }
