@@ -37,16 +37,22 @@ The config is JSON, read from `-config FILE`, else `$XDG_CONFIG_HOME/prdash/conf
 Setup:
 
 1. Copy the personas next to your config file and edit them: `cp -r personas.example ~/.config/prdash/personas`. Each file is a persona. `personas_dir` in the config names another folder; a relative path is relative to the config file, and the default is `personas` next to it.
-2. Create an empty private repo on Forgejo (or any git host you can push to) and set `store.url` in the config to its URL. See `config.example.json`.
-3. `make engine-image` builds `prdash-engine:latest` with Apple `container` (override with `CONTAINER=` and `ENGINE_IMAGE=`).
+2. Create an empty private repo on Forgejo (or any git host you can push to) and add it to the config as the store. `personas_dir` and `engines` are optional; this sets the built-in claude engine's model:
+
+   ```json
+   "store": {"url": "ssh://git@forgejo.example/you/prdash-reviews.git"},
+   "engines": [{"name": "claude", "model": "opus"}]
+   ```
+
+3. Start Apple `container` once with `container system start`, then `make engine-image` builds `prdash-engine:latest` (override with `CONTAINER=` and `ENGINE_IMAGE=`).
 4. Run `claude setup-token`, store the token in 1Password, and add it to `op.env` as `CLAUDE_CODE_OAUTH_TOKEN` (see `op.env.example`).
-5. `op run --env-file=op.env -- ./gh-prdash review <PR>`. Flags: `-persona` and `-engine` (repeatable) narrow the run, `-force` reruns a review that already exists.
+5. `make build`, then `op run --env-file=op.env -- ./gh-prdash review <PR>`. Flags: `-persona` and `-engine` (repeatable) narrow the run, `-force` reruns a review that already exists.
 
 Verify the image with `container run --rm prdash-engine:latest claude --version`.
 
 The accepted risk: the engine container holds `CLAUDE_CODE_OAUTH_TOKEN`, and the model inside it can run Bash on the PR's code, which is untrusted. A malicious PR could try to make it leak the token. Only that one variable enters the container, and the only mount is a throwaway clone at `/work`, so no other secrets, ssh agent or home directory are reachable. The token is long-lived and tied to your subscription, so a leak could be used for anything that subscription can do until you revoke it. Review PRs from sources you are willing to take that risk on.
 
-An engine with `"sandbox": "none"` runs its command directly on your machine instead of in a container. prdash then refuses Bash: the built-in claude engine runs with no tools on the diff, or Read, Grep and Glob on a repo clone. That limits what a hostile PR can do, but it is no isolation: the process has your user's file access and network, and a custom `command` is only as safe as you make it.
+An engine with `"sandbox": "none"` runs its command directly on your machine instead of in a container. prdash then refuses Bash: the built-in claude engine runs with no tools on the diff, or Read, Grep and Glob on a repo clone. That limits what a hostile PR can do, but it is no isolation: the process has your user's file access and network, and it inherits prdash's whole environment, which under `op run` includes `GH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`. A custom `command` is only as safe as you make it.
 
 ## Trying it for real
 

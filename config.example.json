@@ -5,8 +5,5 @@
   "copilot_login": "copilot-pull-request-reviewer",
   "ignore_logins": ["dependabot"],
   "listen": "127.0.0.1:8765",
-  "refresh_minutes": 5,
-  "store": {"url": "ssh://git@forgejo.example/you/prdash-reviews.git"},
-  "personas_dir": "personas",
-  "engines": [{"name": "claude", "model": "opus"}]
+  "refresh_minutes": 5
 }
