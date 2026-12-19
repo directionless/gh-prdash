@@ -119,6 +119,18 @@ func TestReviewNeedsStore(t *testing.T) {
 	}
 }
 
+func TestReviewNoPersonas(t *testing.T) {
+	dir := t.TempDir()
+	cfg := writeConfig(t, `{"repos":[{"repo":"o/r"}],"store":{"url":"unused"},"personas_dir":"`+dir+`"}`)
+	var out, errOut bytes.Buffer
+	if code := run([]string{"review", "-config", cfg, "1"}, &out, &errOut); code != 1 {
+		t.Fatalf("exit %d, want 1; %s", code, errOut.String())
+	}
+	if want := "no personas in " + dir + " (copy personas.example/ there)"; !strings.Contains(errOut.String(), want) {
+		t.Errorf("stderr lacks %q:\n%s", want, errOut.String())
+	}
+}
+
 func TestStringList(t *testing.T) {
 	var l stringList
 	for _, v := range []string{"a", "b"} {

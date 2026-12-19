@@ -82,6 +82,9 @@ func reviewPR(cfg *config.Config, target string, personaNames, engineNames []str
 	if err != nil {
 		return err
 	}
+	if len(personas) == 0 {
+		return fmt.Errorf("no personas in %s (copy personas.example/ there)", cfg.PersonasDir)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	token, err := tokenFromEnv(ctx)
