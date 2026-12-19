@@ -45,6 +45,29 @@ func (l Lane) Title() string {
 	}
 }
 
+// Label is the lane's name in a table cell, short enough for a pill.
+func (l Lane) Label() string {
+	switch l {
+	case LaneReady:
+		return "ready"
+	case LanePushed:
+		return "re-review"
+	case LaneWaiting:
+		return "waiting"
+	case LaneApproved:
+		return "approved"
+	case LaneNew:
+		return "new"
+	case LaneMine:
+		return "mine"
+	default:
+		return string(l)
+	}
+}
+
+// SortKey is the lane's place in LaneOrder.
+func (l Lane) SortKey() int { return slices.Index(LaneOrder, l) }
+
 // Hint is the short explanation shown beside the heading.
 func (l Lane) Hint() string {
 	switch l {

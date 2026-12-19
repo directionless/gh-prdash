@@ -4,6 +4,9 @@
 <th data-k="pr" data-type="num"><span>PR</span> <span class="arrow"></span></th>
 <th data-k="author" data-type="str"><span>author</span> <span class="arrow"></span></th>
 <th data-k="age" data-type="num"><span>age</span> <span class="arrow"></span></th>
+{{- if .HasLane}}
+<th data-k="lane" data-type="num"><span>lane</span> <span class="arrow"></span></th>
+{{- end}}
 {{- if .HasCLA}}
 <th data-k="cla" data-type="num"><span>CLA</span> <span class="arrow"></span></th>
 {{- end}}
@@ -18,14 +21,18 @@
 <tbody>
 {{- $has := .HasCLA}}
 {{- $hasLLM := .HasLLM}}
+{{- $hasLane := .HasLane}}
 {{- $view := .View}}
 {{- $cols := .Cols}}
 {{- range .Rows}}
 {{- $idx := .Idx}}
-<tr data-idx="{{.Idx}}" data-draft="{{.PR.IsDraft}}" data-sort-pr="{{.PR.Number}}" data-sort-author="{{lower .PR.Author}}" data-sort-age="{{.AgeDays}}" data-sort-cla="{{statusKey .CLA}}" data-sort-ci="{{statusKey .CI}}" data-sort-you="{{youKey .Reviews.Viewer.State}}" data-sort-others="{{len .Reviews.Others}}" data-sort-copilot="{{copilotKey .Reviews.Copilot}}"{{if $hasLLM}} data-sort-llm="{{llmKey .Row}}"{{end}}{{if .PR.IsDraft}} class="draft"{{end}}>
+<tr data-idx="{{.Idx}}" data-draft="{{.PR.IsDraft}}" data-sort-pr="{{.PR.Number}}" data-sort-author="{{lower .PR.Author}}" data-sort-age="{{.AgeDays}}"{{if $hasLane}} data-sort-lane="{{.Lane.SortKey}}"{{end}} data-sort-cla="{{statusKey .CLA}}" data-sort-ci="{{statusKey .CI}}" data-sort-you="{{youKey .Reviews.Viewer.State}}" data-sort-others="{{len .Reviews.Others}}" data-sort-copilot="{{copilotKey .Reviews.Copilot}}"{{if $hasLLM}} data-sort-llm="{{llmKey .Row}}"{{end}}{{if .PR.IsDraft}} class="draft"{{end}}>
 <td class="pr"><a href="{{.PR.URL}}" title="{{.PR.Title}}"><span class="repo">{{.PR.Repo}}</span>#{{.PR.Number}}</a> <a class="diff" href="{{.DiffURL}}" title="Files changed"><span class="add">+{{.PR.Additions}}</span> <span class="del">−{{.PR.Deletions}}</span></a>{{if .PR.IsDraft}} <span class="pill n">draft</span>{{end}}{{with .PR.Milestone}}{{if .Title}} <a class="pill n" href="{{.URL}}" title="milestone {{.Title}}{{if not .DueOn.IsZero}}, due {{.DueOn.Format "2006-01-02"}}{{end}}">⚑ {{.Title}}</a>{{end}}{{end}}<span class="title" title="{{.PR.Title}}">{{.PR.Title}}</span></td>
 <td>{{.PR.Author}}</td>
 <td class="age{{if ge .AgeDays 14}} old{{end}}">{{age .AgeDays}}</td>
+{{- if $hasLane}}
+<td class="status"><span class="pill {{laneClass .Lane}}" title="{{.Lane.Title}}{{with .Lane.Hint}}: {{.}}{{end}}">{{.Lane.Label}}</span></td>
+{{- end}}
 {{- if $has}}
 <td class="status">{{template "status" (claCell .CLA)}}</td>
 {{- end}}

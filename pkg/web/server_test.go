@@ -361,3 +361,31 @@ func TestPageMilestone(t *testing.T) {
 		t.Errorf("milestone marks = %d, want 4", c)
 	}
 }
+
+func TestPageFlatLaneColumn(t *testing.T) {
+	newPR := wpr(1, "x")
+	pushed := wpr(2, "y")
+	pushed.Reviews = []github.Review{{Author: "me", State: "COMMENTED", CommitSHA: "c1"}}
+	h, _ := pageFor(t, oneRepoCfg(), nil, newPR, pushed)
+	body := getPage(t, h)
+	lanes, flat, ok := strings.Cut(body, `id="flat-view"`)
+	if !ok {
+		t.Fatal("no flat-view")
+	}
+	if strings.Contains(lanes, `data-k="lane"`) || strings.Contains(lanes, "data-sort-lane") {
+		t.Error("swimlanes view has a lane column")
+	}
+	if !regexp.MustCompile(`<th data-k="age"[^\n]*</th>\s*<th data-k="lane"`).MatchString(flat) {
+		t.Error("flat lane header does not follow age")
+	}
+	for _, want := range []string{
+		`data-sort-pr="1"[^>]*data-sort-lane="4"`,
+		`data-sort-pr="2"[^>]*data-sort-lane="1"`,
+		`<td class="age[^"]*">[^<]*</td>\s*<td class="status"><span class="pill n" title="Not yet looked at: you haven&#39;t reviewed">new</span></td>`,
+		`<td class="age[^"]*">[^<]*</td>\s*<td class="status"><span class="pill b" title="Author pushed since your review: your review is on an older commit">re-review</span></td>`,
+	} {
+		if !regexp.MustCompile(want).MatchString(flat) {
+			t.Errorf("flat view lacks %s", want)
+		}
+	}
+}

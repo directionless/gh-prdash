@@ -167,6 +167,21 @@ var funcs = template.FuncMap{
 			return "n"
 		}
 	},
+	// laneClass matches each lane's pill to its swimlane heading colour.
+	"laneClass": func(l derive.Lane) string {
+		switch l {
+		case derive.LaneReady, derive.LaneApproved:
+			return "g"
+		case derive.LanePushed:
+			return "b"
+		case derive.LaneWaiting:
+			return "y"
+		case derive.LaneNew, derive.LaneMine:
+			return "n"
+		default:
+			return "n"
+		}
+	},
 	"pushes": func(n int) string {
 		switch {
 		case n == 1:
@@ -196,8 +211,11 @@ type tableView struct {
 	Rows   []rowView
 	HasCLA bool
 	HasLLM bool
-	View   string // "l" (lanes) or "f" (flat): keeps detail row ids unique, as each row can show in both
-	Cols   int    // column count, for the detail rows' full-width cell
+	// HasLane shows each row's lane; only the flat view has it, as in the
+	// swimlanes every row of a section shares one.
+	HasLane bool
+	View    string // "l" (lanes) or "f" (flat): keeps detail row ids unique, as each row can show in both
+	Cols    int    // column count, for the detail rows' full-width cell
 }
 
 // baseCols counts the columns every table has: PR, author, age, CI, you,
@@ -205,7 +223,10 @@ type tableView struct {
 const baseCols = 7
 
 func newTable(view string, rows []rowView, snap Snapshot) tableView {
-	t := tableView{Rows: rows, HasCLA: snap.HasCLA, HasLLM: snap.HasLLM, View: view, Cols: baseCols}
+	t := tableView{Rows: rows, HasCLA: snap.HasCLA, HasLLM: snap.HasLLM, HasLane: view == "f", View: view, Cols: baseCols}
+	if t.HasLane {
+		t.Cols++
+	}
 	if t.HasCLA {
 		t.Cols++
 	}
