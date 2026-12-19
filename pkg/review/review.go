@@ -36,7 +36,23 @@ type Deps struct {
 	}
 	Exec engine.Exec
 	Now  func() time.Time
-	Out  io.Writer // one line per pair
+	Out  io.Writer // one line per pair: the results
+
+	// Progress gets status lines while the run works: each phase, each pair
+	// starting and finishing, and a heartbeat while an engine runs. nil
+	// means silent.
+	Progress io.Writer
+	// Heartbeat is how often a running engine is reported; 0 means 30s.
+	Heartbeat time.Duration
+}
+
+const defaultHeartbeat = 30 * time.Second
+
+// progress writes one status line to d.Progress.
+func progress(d Deps, format string, args ...any) {
+	if d.Progress != nil {
+		_, _ = fmt.Fprintf(d.Progress, format+"\n", args...)
+	}
 }
 
 // Options narrow and tune a Run.
@@ -120,6 +136,7 @@ func Run(ctx context.Context, d Deps, key reviews.PRKey, personas []persona.Pers
 	}
 	slices.SortFunc(ps, func(a, b persona.Persona) int { return cmp.Compare(a.Name, b.Name) })
 
+	progress(d, "fetching %s/%s#%d", key.Owner, key.Repo, key.Number)
 	meta, err := d.FetchPR(ctx, key.Owner, key.Repo, key.Number)
 	if err != nil {
 		return nil, fmt.Errorf("fetch %s/%s#%d: %w", key.Owner, key.Repo, key.Number, err)
@@ -136,6 +153,7 @@ func Run(ctx context.Context, d Deps, key reviews.PRKey, personas []persona.Pers
 	}
 	var pairs []pair
 	work := false
+	progress(d, "syncing review store")
 	err = locked(ctx, d, func() error {
 		if err := d.Store.Sync(ctx); err != nil {
 			return fmt.Errorf("sync review store: %w", err)
@@ -162,6 +180,7 @@ func Run(ctx context.Context, d Deps, key reviews.PRKey, personas []persona.Pers
 	}
 	var diff, parent string
 	if work {
+		progress(d, "fetching %s/%s at %s (the first run clones the whole repo)", key.Owner, key.Repo, shortSHA(meta.HeadSHA))
 		if diff, err = d.Repos.Prepare(ctx, ref); err != nil {
 			return nil, fmt.Errorf("prepare repo: %w", err)
 		}
@@ -170,14 +189,23 @@ func Run(ctx context.Context, d Deps, key reviews.PRKey, personas []persona.Pers
 		}
 		defer func() { _ = os.RemoveAll(parent) }()
 	}
+	todo := 0
+	for _, pr := range pairs {
+		if pr.done == nil {
+			todo++
+		}
+	}
 	var results []Result
+	n := 0
 	for _, pr := range pairs {
 		if ctx.Err() != nil {
 			return results, stopped(ctx, d)
 		}
 		r := pr.done
 		if r == nil {
-			res := runPair(ctx, d, key, meta, ref, diff, parent, pr.p, pr.e, o)
+			n++
+			tag := fmt.Sprintf("[%d/%d] %s·%s", n, todo, pr.e.Name, pr.p.Name)
+			res := runPair(ctx, d, tag, key, meta, ref, diff, parent, pr.p, pr.e, o)
 			r = &res
 		}
 		results = append(results, *r)
@@ -186,7 +214,10 @@ func Run(ctx context.Context, d Deps, key reviews.PRKey, personas []persona.Pers
 	if ctx.Err() != nil {
 		return results, stopped(ctx, d)
 	}
-	return results, pushAhead(ctx, d)
+	if err := pushAhead(ctx, d); err != nil {
+		return results, err
+	}
+	return results, nil
 }
 
 // existing returns the pair's result when it needs no run: skipped because
@@ -219,6 +250,7 @@ func pushAhead(ctx context.Context, d Deps) error {
 		if n == 0 {
 			return nil
 		}
+		progress(d, "pushing %d review commit(s)", n)
 		if err := d.Store.Push(ctx); err != nil {
 			return fmt.Errorf("push review store (the reviews are committed locally and the next run will push them): %w", err)
 		}
@@ -254,7 +286,7 @@ func line(d Deps, r Result, head string) {
 	}
 }
 
-func runPair(ctx context.Context, d Deps, key reviews.PRKey, meta github.PRMeta, ref gitx.PRRef, diff, parent string, p persona.Persona, e engine.Engine, o Options) Result {
+func runPair(ctx context.Context, d Deps, tag string, key reviews.PRKey, meta github.PRMeta, ref gitx.PRRef, diff, parent string, p persona.Persona, e engine.Engine, o Options) Result {
 	res := Result{Engine: e.Name, Persona: p.Name}
 	fail := func(err error) Result {
 		res.Status, res.Err = StatusFailed, err
@@ -277,7 +309,12 @@ func runPair(ctx context.Context, d Deps, key reviews.PRKey, meta github.PRMeta,
 		rctx, cancel = context.WithTimeout(ctx, o.Timeout)
 		defer cancel()
 	}
+	progress(d, "%s: running (%s context, sandbox %s)", tag, p.Context, sandboxLabel(e))
+	start := time.Now()
+	stop := heartbeat(d, tag, start)
 	out, err := e.Run(rctx, d.Exec, req)
+	stop()
+	progress(d, "%s: finished in %s", tag, time.Since(start).Round(time.Second))
 	if err != nil {
 		if errors.Is(rctx.Err(), context.DeadlineExceeded) {
 			err = fmt.Errorf("timed out after %s: %w", o.Timeout, err)
@@ -300,4 +337,43 @@ func runPair(ctx context.Context, d Deps, key reviews.PRKey, meta github.PRMeta,
 	}
 	res.Status, res.Verdict, res.Summary = StatusDone, v, summary
 	return res
+}
+
+// sandboxLabel names where an engine runs, for status lines.
+func sandboxLabel(e engine.Engine) string {
+	if e.Sandbox == "" {
+		return "default"
+	}
+	return e.Sandbox
+}
+
+// heartbeat reports a running engine every d.Heartbeat until stop is called,
+// so a long run is distinguishable from a hung one.
+func heartbeat(d Deps, tag string, start time.Time) (stop func()) {
+	if d.Progress == nil {
+		return func() {}
+	}
+	every := d.Heartbeat
+	if every <= 0 {
+		every = defaultHeartbeat
+	}
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				progress(d, "%s: still running (%s)", tag, time.Since(start).Round(time.Second))
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-finished
+	}
 }

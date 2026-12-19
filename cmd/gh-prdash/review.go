@@ -64,7 +64,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		logger.Error("reviews need a store: set store.url in the config")
 		return 1
 	}
-	if err := reviewPR(cfg, fs.Arg(0), personas, engines, *force, stdout); err != nil {
+	if err := reviewPR(cfg, fs.Arg(0), personas, engines, *force, stdout, stderr); err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
 	}
@@ -73,7 +73,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 
 // reviewPR runs the selected personas and engines over one PR. It returns an
 // error when the run stops early or any pair failed.
-func reviewPR(cfg *config.Config, target string, personaNames, engineNames []string, force bool, stdout io.Writer) error {
+func reviewPR(cfg *config.Config, target string, personaNames, engineNames []string, force bool, stdout, stderr io.Writer) error {
 	key, err := review.ParseTarget(target, cfg.Repos)
 	if err != nil {
 		return err
@@ -101,12 +101,13 @@ func reviewPR(cfg *config.Config, target string, personaNames, engineNames []str
 	}
 	client := github.NewClient("https://api.github.com/graphql", token, &http.Client{Timeout: 60 * time.Second})
 	deps := review.Deps{
-		FetchPR: client.FetchPR,
-		Repos:   repos,
-		Store:   &gitx.Store{Dir: storeDir, URL: cfg.StoreURL},
-		Exec:    engine.OSExec,
-		Now:     time.Now,
-		Out:     stdout,
+		FetchPR:  client.FetchPR,
+		Repos:    repos,
+		Store:    &gitx.Store{Dir: storeDir, URL: cfg.StoreURL},
+		Exec:     engine.OSExec,
+		Now:      time.Now,
+		Out:      stdout,
+		Progress: stderr,
 	}
 	results, err := review.Run(ctx, deps, key, personas, engine.Resolve(cfg.Engines), review.Options{
 		Personas: personaNames,

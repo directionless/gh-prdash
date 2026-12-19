@@ -304,3 +304,49 @@ func TestRunStripsControlFromOutput(t *testing.T) {
 		t.Fatalf("stored summary not clean: %q", e.store.commits[0].data)
 	}
 }
+
+// Status lines go to Progress, never to Out: phases, each pair starting and
+// finishing with its position, and the push.
+func TestRunProgress(t *testing.T) {
+	e := newEnv(t, good)
+	var prog bytes.Buffer
+	e.d.Progress = &prog
+	if _, err := Run(t.Context(), e.d, key, personas(), []engine.Engine{eng}, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	got := prog.String()
+	for _, w := range []string{
+		"fetching o/r#5\n",
+		"syncing review store\n",
+		"fetching o/r at 01234567",
+		"[1/2] fake·security: running (repo context, sandbox none)\n",
+		"[1/2] fake·security: finished in ",
+		"[2/2] fake·slop: running (diff context, sandbox none)\n",
+		"pushing 2 review commit(s)\n",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("progress lacks %q:\n%s", w, got)
+		}
+	}
+	if strings.Contains(e.out.String(), "running") {
+		t.Errorf("status leaked into results: %q", e.out.String())
+	}
+}
+
+// A slow engine is reported while it runs, so it can be told from a hung one.
+func TestRunHeartbeat(t *testing.T) {
+	slow := func(ctx context.Context, argv []string, dir string, env []string, stdin string) (string, error) {
+		time.Sleep(60 * time.Millisecond)
+		return good(ctx, argv, dir, env, stdin)
+	}
+	e := newEnv(t, slow)
+	var prog bytes.Buffer
+	e.d.Progress = &prog
+	e.d.Heartbeat = 10 * time.Millisecond
+	if _, err := Run(t.Context(), e.d, key, personas()[:1], []engine.Engine{eng}, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(prog.String(), "[1/1] fake·slop: still running (") {
+		t.Fatalf("no heartbeat:\n%s", prog.String())
+	}
+}
