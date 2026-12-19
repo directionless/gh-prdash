@@ -22,7 +22,7 @@ type Client struct {
 	token    string
 	hc       *http.Client
 
-	retryDelay time.Duration // wait before retrying a 502/503
+	retryDelay time.Duration // wait before retrying a 502/503/504
 }
 
 // NewClient returns a Client. endpoint is normally
@@ -52,7 +52,7 @@ func (c *Client) do(ctx context.Context, query string, vars map[string]any, out 
 		return fmt.Errorf("encoding request: %w", err)
 	}
 	resp, err := c.post(ctx, body)
-	if err == nil && (resp.status == http.StatusBadGateway || resp.status == http.StatusServiceUnavailable) {
+	if err == nil && retryable(resp.status) {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("calling GitHub: %w", ctx.Err())
@@ -113,9 +113,22 @@ func (c *Client) post(ctx context.Context, body []byte) (reply, error) {
 	return reply{status: resp.StatusCode, header: resp.Header, raw: raw}, nil
 }
 
+// retryable reports whether a status is a transient gateway error worth one
+// more try. GitHub's GraphQL API answers 504 when a query runs past its
+// time limit, which a second try often gets under.
+func retryable(status int) bool {
+	switch status {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
 // errDetail describes a non-200 response for an error message: the JSON
-// "message" (or the start of the body), truncated, plus when to retry. It
-// never includes request headers.
+// "message" (or the start of a plain-text body), truncated, plus when to
+// retry. An HTML error page is replaced by the status text. It never
+// includes request headers.
 func errDetail(resp reply) string {
 	raw := resp.raw
 	var m struct {
@@ -125,8 +138,11 @@ func errDetail(resp reply) string {
 	if json.Unmarshal(raw, &m) == nil {
 		text = strings.TrimSpace(m.Message)
 	}
-	if text == "" {
+	if text == "" && !isHTML(resp) {
 		text = strings.TrimSpace(string(raw[:min(len(raw), maxErrText)]))
+	}
+	if text == "" {
+		text = http.StatusText(resp.status)
 	}
 	if r := []rune(text); len(r) > maxErrText {
 		text = string(r[:maxErrText]) + "..."
@@ -143,6 +159,14 @@ func errDetail(resp reply) string {
 		}
 	}
 	return out.String()
+}
+
+// isHTML reports whether a reply is an HTML page, such as GitHub's 504.
+func isHTML(resp reply) bool {
+	if strings.Contains(resp.header.Get("Content-Type"), "html") {
+		return true
+	}
+	return bytes.HasPrefix(bytes.TrimSpace(resp.raw), []byte("<"))
 }
 
 // Viewer returns the login of the token's user.

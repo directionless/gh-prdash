@@ -255,3 +255,25 @@ func TestRetryRespectsContext(t *testing.T) {
 		t.Fatalf("err = %v after %d requests", err, *n)
 	}
 }
+
+func TestRetriesOnceOn504(t *testing.T) {
+	ok := fixture(t, "viewer.json")
+	c, n := statusServer(t, nil, []int{504, 200}, [][]byte{[]byte("<!DOCTYPE html>"), ok})
+	got, err := c.Viewer(t.Context())
+	if err != nil || got != "octocat" || *n != 2 {
+		t.Fatalf("got %q, %v after %d requests", got, err, *n)
+	}
+}
+
+// GitHub's 504 is a full HTML page; the error names the status instead.
+func TestErrorDropsHTMLBody(t *testing.T) {
+	page := []byte("<!DOCTYPE html>\r\n<!--\r\n\r\nHello future GitHubber! ...")
+	c, n := statusServer(t, nil, []int{504}, [][]byte{page})
+	_, err := c.Viewer(t.Context())
+	if err == nil || *n != 2 {
+		t.Fatalf("err = %v after %d requests, want error after 2", err, *n)
+	}
+	if got := err.Error(); !strings.HasSuffix(got, "GitHub returned HTTP 504: Gateway Timeout") {
+		t.Fatalf("err = %q", got)
+	}
+}
