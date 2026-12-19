@@ -38,10 +38,11 @@ func (p PersonReview) Outdated() bool {
 
 // CopilotReview is Copilot's standing on a PR.
 type CopilotReview struct {
-	Verdict    Verdict // latest non-failed verdict; VerdictNone when Copilot never produced one
-	Stale      bool    // that verdict's review is not on HeadSHA
-	URL        string  // that verdict's review
-	LastFailed bool    // Copilot's most recent attempt (any SHA) was VerdictFailed: worth re-requesting
+	Verdict     Verdict // latest non-failed verdict; VerdictNone when Copilot never produced one
+	Stale       bool    // that verdict's review is not on HeadSHA
+	PushesSince int     // commits after that verdict's review; -1 = unknown (force-push)
+	URL         string  // that verdict's review
+	LastFailed  bool    // Copilot's most recent attempt (any SHA) was VerdictFailed: worth re-requesting
 }
 
 // Reviews is the review picture of one PR relative to the viewer.
@@ -129,13 +130,19 @@ func personReview(pr github.PR, rs []github.Review) PersonReview {
 			}
 		}
 	}
-	p.PushesSince = -1
-	if i := slices.Index(pr.CommitSHAs, last.CommitSHA); i >= 0 {
-		p.PushesSince = len(pr.CommitSHAs) - 1 - i
-	}
+	p.PushesSince = pushesSince(pr, last.CommitSHA)
 	p.Stale = last.CommitSHA != pr.HeadSHA
 	p.StateStale = p.State != StateNone && p.StateSHA != pr.HeadSHA
 	return p
+}
+
+// pushesSince counts the commits after sha on pr, or -1 when sha is not
+// among them (a force-push replaced it).
+func pushesSince(pr github.PR, sha string) int {
+	if i := slices.Index(pr.CommitSHAs, sha); i >= 0 {
+		return len(pr.CommitSHAs) - 1 - i
+	}
+	return -1
 }
 
 func stateOf(s string) ReviewState {
@@ -163,6 +170,7 @@ func copilotReview(pr github.PR, rs []github.Review) CopilotReview {
 			continue
 		}
 		c.Verdict, c.URL, c.Stale = v, rs[i].URL, rs[i].CommitSHA != pr.HeadSHA
+		c.PushesSince = pushesSince(pr, rs[i].CommitSHA)
 		break
 	}
 	return c

@@ -67,7 +67,7 @@ tr.draft td { opacity: .55; }
 .sub { color: var(--muted); font-size: 11px; }
 [hidden] { display: none !important; }
 .b { background: var(--blue-bg); color: var(--blue); }
-a.pill { text-decoration: none; }
+a.pill:not(.stale) { text-decoration: none; }
 a.pill:hover { outline: 1px solid currentColor; }
 header form { margin: 0; }
 .errors { background: var(--red-bg); color: var(--red); border: 1px solid var(--red); border-radius: 6px;

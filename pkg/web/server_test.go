@@ -315,3 +315,13 @@ func TestPageNoLLMColumn(t *testing.T) {
 		t.Error("LLM column present without a review source")
 	}
 }
+
+func TestPageCopilotStale(t *testing.T) {
+	p := wpr(1, "x")
+	p.Reviews = []github.Review{{Author: "copilot", State: "COMMENTED", CommitSHA: "c1", URL: "u", Body: "### 🟡 Some comments"}}
+	h, _ := pageFor(t, oneRepoCfg(), nil, p)
+	body := getPage(t, h)
+	if !regexp.MustCompile(`class="pill y stale"[^>]*>[^<]*</a><br><span class="sub">2 commits since</span>`).MatchString(body) {
+		t.Error("stale copilot pill lacks its commits-since line")
+	}
+}

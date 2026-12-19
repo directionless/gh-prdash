@@ -161,3 +161,14 @@ func TestOthersSortedCaseInsensitively(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestCopilotPushesSince(t *testing.T) {
+	pr := prWith("c", []string{"a", "b", "c"}, withBody(rev("copilot", "COMMENTED", "a"), bodyYellow))
+	if got := SummarizeReviews(pr, "me", "copilot", nil).Copilot; !got.Stale || got.PushesSince != 2 {
+		t.Fatalf("got %+v", got)
+	}
+	gone := prWith("c", []string{"b", "c"}, withBody(rev("copilot", "COMMENTED", "a"), bodyYellow))
+	if got := SummarizeReviews(gone, "me", "copilot", nil).Copilot; got.PushesSince != -1 {
+		t.Fatalf("force-pushed: got %+v", got)
+	}
+}
