@@ -68,19 +68,22 @@ them.
 ## The command
 
 ```
-gh-prdash review <owner/repo#N | N> [--persona NAME]... [--engine NAME]... [--force]
+gh-prdash review <PR> [--persona NAME]... [--engine NAME]... [--force]
 ```
 
-- A bare `N` works only when exactly one repo is configured. The repo
-  must be one in the config.
-- Dispatch: if `args[0]` is `review`, it's the subcommand; anything else
-  (including no args, or a flag) runs the dashboard as today. As a gh
-  extension that's `gh prdash review 9438`, since gh passes the args
-  through.
-- It is the same binary as the dashboard. This adds the first subcommand:
-  with no subcommand, the binary runs the dashboard as it does today. The
-  go-projects conventions (stdlib `flag`, one `FlagSet` per subcommand, no
-  framework) apply.
+- `<PR>` is a PR URL (`https://github.com/osquery/osquery/pull/9438`),
+  `owner/repo#N`, or a bare `N`. The URL form carries the host. The short
+  forms mean github.com, the only host the dashboard supports today; the
+  host is still recorded in the store path, so another host can be added
+  later without moving files. A bare `N` works only when exactly one repo
+  is configured. The repo must be one in the config.
+- **Subcommands are required.** The binary now does two jobs, so per the
+  go-projects conventions it moves to subcommands: `serve` (the
+  dashboard, taking today's `-config`, `-debug`, `-no-open`), `review`,
+  and `help`. `-version` and `-check-config` stay accepted as top-level
+  flags. No arguments prints help. stdlib `flag`, one `FlagSet` per
+  subcommand, no framework. As a gh extension that's `gh prdash serve`
+  and `gh prdash review 9438`. The README changes to match.
 - Pairs already reviewed on the PR's current head commit (the review file
   exists) are skipped unless `--force` is given. `--force` overwrites that
   file; the old one stays in git history.
@@ -99,8 +102,8 @@ Each persona declares its context in its frontmatter:
 
 - **`context: diff`**: the prompt contains the PR's title, description and
   diff. Nothing is mounted; the engine runs in an empty directory.
-- **`context: repo`**: the same prompt, plus a temporary checkout of the
-  PR's head commit, mounted read-only as the working directory.
+- **`context: repo`**: the same prompt, plus a throwaway clone with the
+  PR's head checked out, as the working directory.
 
 The diff is in the prompt for both, so a repo persona doesn't have to
 find the change itself.
@@ -109,10 +112,25 @@ The tool keeps one clone of each watched repo in its cache directory
 (`$XDG_CACHE_HOME/prdash/repos/<host>/<owner>/<repo>`, or
 `~/.cache/...`). For each run it fetches the PR's head
 (`refs/pull/N/head`) and base, computes the diff from the merge base, and
-for `repo` context exports the head commit to a temporary directory,
-removed afterwards. (An export, not a worktree, so the mount has no `.git`
-pointing back at the clone.) These are public repos, so cloning needs no
-credentials.
+for `repo` context makes a throwaway clone for the run:
+
+1. `git clone --no-hardlinks` from the cached clone into a temporary
+   directory. A full copy, so nothing done inside can touch the cache
+   (hardlinked object files would be shared with it).
+2. It has the base branch (e.g. `master`) and the PR head as a local
+   branch `pr`, checked out, so the model can run `git log master..pr`,
+   `git diff master...pr`, or look at history.
+3. `git remote remove origin`, so the copy's config has no path back to
+   the cache or to GitHub.
+4. It's mounted read-write (git needs to write its index and locks, and
+   reviews may want scratch files) and deleted after the run.
+
+Copying the whole `.git` costs a few seconds and some disk per run for a
+repo osquery's size. A shallow or `--shared` clone would be faster, but
+shallow loses the history the model might want, and `--shared` points
+back at the cache through a path the container can't see.
+
+These are public repos, so cloning needs no credentials.
 
 ## Prompt
 
@@ -134,9 +152,10 @@ SUMMARY: one or two sentences
 ...free-form findings...
 ```
 
-`green` means the persona finds nothing blocking, `yellow` means it has
-concerns worth a look, and `red` means it found something that should
-block the PR.
+`green` is a positive recommendation: from this persona's angle, the PR
+is good to approve. `yellow` means concerns worth a look, and `red` means
+something that should block the PR. The prompt says so, so a persona
+doesn't give green merely for finding nothing.
 
 The tool parses the first `VERDICT:` and `SUMMARY:` lines. If either is
 missing or the verdict isn't one of the three, the review is saved with
@@ -159,7 +178,7 @@ same shape of arguments; the builder adapts flag spelling per runtime).
   repo. A pinned Claude Code version, plus python3, ripgrep, git, and
   ordinary shell tools, so reviews can run small scripts. Runs as a
   non-root user.
-- **Mounts:** `repo` context mounts the exported checkout read-only at
+- **Mounts:** `repo` context mounts the throwaway clone at
   `/work`. `diff` context mounts nothing. Nothing else is mounted: no home
   folder, no `~/.claude`, no ssh agent, no store clone, no keychain. A
   writable scratch directory inside the container (e.g. `/tmp`) is
@@ -376,8 +395,8 @@ container one revocable token instead.
 - The safety-flag check against `claude --help`.
 - A persona's `context` defaults to `diff` if it isn't set, because that's
   the safer one.
-- Repo context is an export, not a git worktree, so nothing in the mount
-  points back at prdash's clones.
+- Repo context is a full throwaway clone with its remote removed, so
+  nothing in the mount points back at prdash's cache or GitHub.
 - No Bash outside a container, enforced by the safety check.
 
 ## Left to the builder
