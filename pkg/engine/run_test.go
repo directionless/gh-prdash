@@ -188,3 +188,10 @@ func TestOSExec(t *testing.T) {
 		t.Errorf("OSExec failing = %v, want stderr in the error", err)
 	}
 }
+
+func TestOSExecStdoutWhenNoStderr(t *testing.T) {
+	_, err := OSExec(t.Context(), []string{"sh", "-c", "echo usage limit reached; exit 1"}, "", nil, "")
+	if err == nil || !strings.Contains(err.Error(), "usage limit reached") {
+		t.Errorf("OSExec = %v, want stdout in the error when stderr is empty", err)
+	}
+}

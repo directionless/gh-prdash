@@ -103,8 +103,16 @@ func TestReviewUsage(t *testing.T) {
 	if code := run([]string{"review"}, &out, &errOut); code != 2 {
 		t.Fatalf("no PR: exit %d, want 2", code)
 	}
-	if code := run([]string{"review", "1", "2"}, &out, &errOut); code != 2 {
-		t.Fatalf("two PRs: exit %d, want 2", code)
+}
+
+func TestReviewChecksEveryTargetFirst(t *testing.T) {
+	cfg := writeConfig(t, `{"repos":[{"repo":"o/r"}],"store":{"url":"unused"}}`)
+	var out, errOut bytes.Buffer
+	if code := run([]string{"review", "-config", cfg, "1", "other/repo#2"}, &out, &errOut); code != 1 {
+		t.Fatalf("exit %d, want 1; %s", code, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "other/repo on github.com is not a configured repo") {
+		t.Errorf("stderr:\n%s", errOut.String())
 	}
 }
 

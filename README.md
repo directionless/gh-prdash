@@ -10,7 +10,7 @@ gh extension install directionless/gh-prdash   # then: gh prdash serve
 make build && ./gh-prdash serve
 ```
 
-To review a pull request with LLM engines instead: `gh-prdash review <PR>`.
+To review pull requests with LLM engines instead: `gh-prdash review <PR>...`.
 
 Inside gh or not, it finds the token the same way. To keep the token in 1Password, copy `op.env.example` to `op.env` (gitignored), point it at your item, and run `op run --env-file=op.env -- ./gh-prdash serve` (or `-- gh prdash serve`).
 
@@ -27,7 +27,7 @@ The config is JSON, read from `-config FILE`, else `$XDG_CONFIG_HOME/prdash/conf
 - `refresh_minutes`: how often to refetch from GitHub, at least 1. Default 5.
 - `store`: `{"url": ...}`, the git remote the reviews are committed to. Required for `review`.
 - `personas_dir`: the folder of persona files. A relative path is relative to the config file. Default `personas/` next to the config file.
-- `engines`: engine definitions (`name`, `model`, `command`, `diff_args`, `repo_args`, `sandbox` as `container` or `none`, `runtime`, `image`). The built-in `claude` engine is used unless you name it here to override its model or more. Engine and persona names (persona names come from the persona file names) use lowercase letters, digits, `_` and `-`.
+- `engines`: engine definitions (`name`, `model`, `command`, `diff_args`, `repo_args`, `sandbox` as `container` or `none`, `runtime`, `image`, and `jobs`: how many reviews it runs at once, default 1). The built-in `claude` engine is used unless you name it here to override its model or more. Engine and persona names (persona names come from the persona file names) use lowercase letters, digits, `_` and `-`.
 - `review_timeout_minutes`: how long one engine run may take. Default 10.
 
 ## Private LLM reviews
@@ -36,7 +36,7 @@ The config is JSON, read from `-config FILE`, else `$XDG_CONFIG_HOME/prdash/conf
 
 Setup:
 
-1. Copy the personas next to your config file and edit them: `cp -r personas.example ~/.config/prdash/personas`. Each file is a persona. `personas_dir` in the config names another folder; a relative path is relative to the config file, and the default is `personas` next to it.
+1. Copy the personas next to your config file and edit them: `cp -r personas.example ~/.config/prdash/personas`. Each file is a persona. Its frontmatter sets `context` (`diff` or `repo`) and optionally `engines`, a comma-separated list of the engines that may run it, most preferred first (default: any). `personas_dir` in the config names another folder; a relative path is relative to the config file, and the default is `personas` next to it.
 2. Create an empty private repo on Forgejo (or any git host you can push to) and add it to the config as the store. `personas_dir` and `engines` are optional; this sets the built-in claude engine's model:
 
    ```json
@@ -46,7 +46,11 @@ Setup:
 
 3. Start Apple `container` once with `container system start`, then `make engine-image` builds `prdash-engine:latest` (override with `CONTAINER=` and `ENGINE_IMAGE=`).
 4. Run `claude setup-token`, store the token in 1Password, and add it to `op.env` as `CLAUDE_CODE_OAUTH_TOKEN` (see `op.env.example`).
-5. `make build`, then `op run --env-file=op.env -- ./gh-prdash review <PR>`. Flags: `-persona` and `-engine` (repeatable) narrow the run, `-force` reruns a review that already exists.
+5. `make build`, then `op run --env-file=op.env -- ./gh-prdash review <PR>`. Flags: `-persona` and `-engine` (repeatable) narrow the run, `-force` reruns a review that already exists. Name several PRs to review them in one run.
+
+   Each PR and persona pair is one review, run by one engine: whichever engine the persona allows has a free slot, preferring the ones it lists first. Engines run up to their `jobs` at once, so `"jobs": 2` on claude runs two containers in parallel. A review already done at the PR's head by any engine the persona allows is skipped. PRs are fetched one at a time and each is pushed to the store when its last review finishes. A failed review or PR doesn't stop the rest.
+
+   If an engine reports a usage limit or quota (claude's "usage limit reached" or "hit your limit"), it gets no more reviews this run, and nothing is saved for that review. The review goes back in the queue for another engine; reviews no engine can take are reported as not run, and once every engine is limited no more PRs are fetched. Run the same command again once the limit resets; reviews that already exist are skipped.
 
 Verify the image with `container run --rm prdash-engine:latest claude --version`.
 

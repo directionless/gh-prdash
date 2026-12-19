@@ -128,7 +128,7 @@ func containerName() (string, error) {
 	return "prdash-" + hex.EncodeToString(b), nil
 }
 
-// OSExec is the real Exec. Stderr is in the error on failure, scrubbed of the
+// OSExec is the real Exec. Stderr (or stdout, when stderr is empty) is in the error on failure, scrubbed of the
 // token and then truncated: truncating first could cut a token in two and
 // leave its tail unredacted.
 func OSExec(ctx context.Context, argv []string, dir string, env []string, stdin string) (string, error) {
@@ -144,7 +144,13 @@ func OSExec(ctx context.Context, argv []string, dir string, env []string, stdin 
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		msg := scrub(strings.TrimSpace(stderr.String()))
+		// Some failures (claude -p's usage limit among them) are reported on
+		// stdout, so use that when stderr is empty.
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = strings.TrimSpace(stdout.String())
+		}
+		msg = scrub(msg)
 		if len(msg) > maxStderr {
 			msg = "..." + msg[len(msg)-maxStderr:]
 		}
