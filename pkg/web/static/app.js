@@ -1,5 +1,6 @@
 // Moves and hides rows the server already rendered. It never builds markup
-// from data: rows are only reordered, shown or hidden.
+// from data: rows are only reordered, shown or hidden. A PR row is a
+// tr[data-idx]; its LLM review details follow it as tr.llm-detail rows.
 (function () {
   "use strict";
   var KEY = "prdash.";
@@ -30,14 +31,14 @@
   var sort = { k: null, dir: 1 };
 
   function visibleRows(section) {
-    return section.querySelectorAll('tbody tr:not([data-draft="true"])').length;
+    return section.querySelectorAll('tbody tr[data-idx]:not([data-draft="true"])').length;
   }
 
   function applyDrafts() {
     var on = drafts.checked;
     document.body.classList.toggle("show-drafts", on);
     sections.forEach(function (s) {
-      var n = on ? s.querySelectorAll("tbody tr").length : visibleRows(s);
+      var n = on ? s.querySelectorAll("tbody tr[data-idx]").length : visibleRows(s);
       s.querySelector(".count").textContent = String(n);
       s.hidden = n === 0;
     });
@@ -53,7 +54,12 @@
     Array.prototype.forEach.call(tables, function (table) {
       var th = sort.k && table.querySelector('th[data-k="' + sort.k + '"]');
       var tbody = table.tBodies[0];
-      var rows = Array.prototype.slice.call(tbody.rows);
+      var rows = Array.prototype.slice.call(tbody.querySelectorAll("tr[data-idx]"));
+      var details = {};
+      Array.prototype.forEach.call(tbody.querySelectorAll("tr.llm-detail"), function (d) {
+        var k = d.getAttribute("data-for");
+        (details[k] = details[k] || []).push(d);
+      });
       var attr = "data-sort-" + sort.k;
       var str = th && th.getAttribute("data-type") === "str";
       rows.sort(function (a, b) {
@@ -67,6 +73,9 @@
       });
       rows.forEach(function (r) {
         tbody.appendChild(r);
+        (details[r.dataset.idx] || []).forEach(function (d) {
+          tbody.appendChild(d);
+        });
       });
       Array.prototype.forEach.call(table.querySelectorAll("th"), function (h) {
         var arrow = h.querySelector(".arrow");
@@ -86,6 +95,15 @@
   }
 
   document.addEventListener("click", function (e) {
+    var btn = e.target.closest("button[data-detail]");
+    if (btn) {
+      var detail = document.getElementById(btn.getAttribute("data-detail"));
+      if (detail) {
+        detail.hidden = !detail.hidden;
+        btn.setAttribute("aria-expanded", String(!detail.hidden));
+      }
+      return;
+    }
     var th = e.target.closest("thead th");
     if (th) {
       var k = th.getAttribute("data-k");

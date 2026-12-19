@@ -22,6 +22,7 @@ import (
 	"github.com/directionless/gh-prdash/pkg/config"
 	"github.com/directionless/gh-prdash/pkg/debuglog"
 	"github.com/directionless/gh-prdash/pkg/github"
+	"github.com/directionless/gh-prdash/pkg/gitx"
 	"github.com/directionless/gh-prdash/pkg/web"
 )
 
@@ -175,7 +176,11 @@ func serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, debug, 
 		}
 		fetcher = github.NewClient("https://api.github.com/graphql", token, hc)
 	}
-	store := web.NewStore(cfg, fetcher, time.Now)
+	src, err := reviewSource(cfg)
+	if err != nil {
+		return err
+	}
+	store := web.NewStore(cfg, fetcher, src, time.Now)
 	go store.Run(ctx)
 
 	h := web.Handler(store, logger)
@@ -219,6 +224,19 @@ func serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, debug, 
 		}
 	}
 	return nil
+}
+
+// reviewSource returns the store's review source, or nil (no column) when no
+// store is configured.
+func reviewSource(cfg *config.Config) (web.ReviewSource, error) {
+	if cfg.StoreURL == "" {
+		return nil, nil
+	}
+	dir, err := gitx.DefaultStoreDir()
+	if err != nil {
+		return nil, fmt.Errorf("finding the review store clone: %w", err)
+	}
+	return storeSource{store: gitx.Store{Dir: dir, URL: cfg.StoreURL}, personasDir: cfg.PersonasDir}, nil
 }
 
 func tokenFromEnv(ctx context.Context) (string, error) {

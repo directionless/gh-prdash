@@ -11,6 +11,7 @@ import (
 	"github.com/directionless/gh-prdash/pkg/config"
 	"github.com/directionless/gh-prdash/pkg/derive"
 	"github.com/directionless/gh-prdash/pkg/github"
+	"github.com/directionless/gh-prdash/pkg/reviews"
 )
 
 var _ Fetcher = (*github.Client)(nil)
@@ -61,7 +62,7 @@ func TestRefreshPartialFailure(t *testing.T) {
 	f := &fakeFetcher{viewer: "me"}
 	f.set(map[string]error{"o/b": errors.New("boom")},
 		map[string][]github.PR{"o/a": {pr("o/a", 1, "x"), pr("o/a", 2, "y")}})
-	s := NewStore(testCfg(), f, fixedNow)
+	s := NewStore(testCfg(), f, nil, fixedNow)
 	s.Refresh(t.Context())
 
 	snap := s.Snapshot()
@@ -92,7 +93,7 @@ func hasPrefix(s, p string) bool { return len(s) >= len(p) && s[:len(p)] == p }
 func TestRefreshViewerFailure(t *testing.T) {
 	f := &fakeFetcher{viewerErr: errors.New("no auth")}
 	f.set(nil, map[string][]github.PR{"o/a": {pr("o/a", 1, "")}})
-	s := NewStore(testCfg(), f, fixedNow)
+	s := NewStore(testCfg(), f, nil, fixedNow)
 	s.Refresh(t.Context())
 	snap := s.Snapshot()
 	if len(snap.Errors) == 0 {
@@ -113,7 +114,7 @@ func TestRefreshViewerFailure(t *testing.T) {
 
 func TestViewerKeptFromLastSuccess(t *testing.T) {
 	f := &fakeFetcher{viewer: "me"}
-	s := NewStore(testCfg(), f, fixedNow)
+	s := NewStore(testCfg(), f, nil, fixedNow)
 	s.Refresh(t.Context())
 	f.mu.Lock()
 	f.viewer, f.viewerErr = "", errors.New("flaky")
@@ -130,13 +131,13 @@ func TestViewerKeptFromLastSuccess(t *testing.T) {
 
 func TestSnapshotBeforeRefreshAndHasCLA(t *testing.T) {
 	cfg := testCfg()
-	s := NewStore(cfg, &fakeFetcher{}, fixedNow)
+	s := NewStore(cfg, &fakeFetcher{}, nil, fixedNow)
 	snap := s.Snapshot()
 	if len(snap.Rows) != 0 || !snap.FetchedAt.IsZero() || snap.HasCLA {
 		t.Fatalf("unexpected early snapshot %+v", snap)
 	}
 	cfg.Repos[1].CLACheck = regexp.MustCompile("cla")
-	s = NewStore(cfg, &fakeFetcher{}, fixedNow)
+	s = NewStore(cfg, &fakeFetcher{}, nil, fixedNow)
 	if !s.Snapshot().HasCLA {
 		t.Fatal("HasCLA should be true before first refresh")
 	}
@@ -145,7 +146,7 @@ func TestSnapshotBeforeRefreshAndHasCLA(t *testing.T) {
 func TestSnapshotConcurrent(t *testing.T) {
 	f := &fakeFetcher{viewer: "me"}
 	f.set(nil, map[string][]github.PR{"o/a": {pr("o/a", 1, "x")}})
-	s := NewStore(testCfg(), f, fixedNow)
+	s := NewStore(testCfg(), f, nil, fixedNow)
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(2)
@@ -167,7 +168,7 @@ func TestRunRefreshesUntilCancelled(t *testing.T) {
 	f := &fakeFetcher{viewer: "me"}
 	cfg := testCfg()
 	cfg.RefreshEvery = 5 * time.Millisecond
-	s := NewStore(cfg, f, time.Now)
+	s := NewStore(cfg, f, nil, time.Now)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()
@@ -191,7 +192,7 @@ func TestFetchedAtOnlyAdvancesOnSuccess(t *testing.T) {
 	f := &fakeFetcher{viewer: "me"}
 	f.set(map[string]error{"o/a": errors.New("down"), "o/b": errors.New("down")}, nil)
 	clock := time.Unix(5000, 0)
-	s := NewStore(testCfg(), f, func() time.Time { return clock })
+	s := NewStore(testCfg(), f, nil, func() time.Time { return clock })
 	s.Refresh(t.Context())
 	snap := s.Snapshot()
 	if !snap.FetchedAt.IsZero() || len(snap.Errors) != 2 {
@@ -211,5 +212,72 @@ func TestFetchedAtOnlyAdvancesOnSuccess(t *testing.T) {
 	snap = s.Snapshot()
 	if !snap.FetchedAt.Equal(time.Unix(6000, 0)) || len(snap.Errors) != 2 || len(snap.Rows) != 1 {
 		t.Fatalf("all failed after success: FetchedAt = %v, errors = %v, rows = %d", snap.FetchedAt, snap.Errors, len(snap.Rows))
+	}
+}
+
+type fakeSource struct {
+	mu   sync.Mutex
+	byPR map[reviews.PRKey][]reviews.Review
+	revs map[string]string
+	err  error
+}
+
+func (f *fakeSource) Load(context.Context) (map[reviews.PRKey][]reviews.Review, map[string]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, nil, f.err
+	}
+	return f.byPR, f.revs, nil
+}
+
+func (f *fakeSource) fail(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.err = err
+}
+
+// oneReview is a source with a current-head green review of o/a#1.
+func oneReview() *fakeSource {
+	return &fakeSource{
+		byPR: map[reviews.PRKey][]reviews.Review{
+			{Host: "github.com", Owner: "o", Repo: "a", Number: 1}: {{Engine: "claude", Persona: "security", Verdict: reviews.Green, CreatedAt: time.Unix(1, 0)}},
+		},
+		revs: map[string]string{},
+	}
+}
+
+func TestReviewSourceErrorKeepsLast(t *testing.T) {
+	f := &fakeFetcher{viewer: "me"}
+	f.set(nil, map[string][]github.PR{"o/a": {pr("o/a", 1, "x")}})
+	src := oneReview()
+	s := NewStore(testCfg(), f, src, fixedNow)
+	s.Refresh(t.Context())
+	snap := s.Snapshot()
+	if !snap.HasLLM || len(snap.Rows) != 1 || len(snap.Rows[0].LLM) != 1 {
+		t.Fatalf("first snapshot: HasLLM=%v rows=%+v", snap.HasLLM, snap.Rows)
+	}
+	if len(snap.Errors) != 0 {
+		t.Fatalf("errors = %v", snap.Errors)
+	}
+
+	src.fail(errors.New("pull failed"))
+	s.Refresh(t.Context())
+	snap = s.Snapshot()
+	if len(snap.Rows) != 1 || len(snap.Rows[0].LLM) != 1 || snap.Rows[0].LLM[0].Persona != "security" {
+		t.Fatalf("review not kept: %+v", snap.Rows)
+	}
+	if len(snap.Errors) != 1 || snap.Errors[0] != "reviews: pull failed" {
+		t.Fatalf("errors = %v", snap.Errors)
+	}
+}
+
+func TestNoReviewSource(t *testing.T) {
+	f := &fakeFetcher{viewer: "me"}
+	f.set(nil, map[string][]github.PR{"o/a": {pr("o/a", 1, "x")}})
+	s := NewStore(testCfg(), f, nil, fixedNow)
+	s.Refresh(t.Context())
+	if snap := s.Snapshot(); snap.HasLLM || snap.Rows[0].LLM != nil {
+		t.Fatalf("HasLLM=%v LLM=%+v", snap.HasLLM, snap.Rows[0].LLM)
 	}
 }

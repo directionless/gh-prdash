@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/directionless/gh-prdash/pkg/derive"
+	"github.com/directionless/gh-prdash/pkg/reviews"
 )
 
 //go:embed templates static
@@ -146,6 +147,21 @@ var funcs = template.FuncMap{
 		}
 		return v.String()
 	},
+	"llmKey": derive.LLMSortKey,
+	"llmClass": func(v reviews.Verdict) string {
+		switch v {
+		case reviews.Green:
+			return "g"
+		case reviews.Yellow:
+			return "y"
+		case reviews.Red:
+			return "r"
+		case reviews.Unknown:
+			return "n"
+		default:
+			return "n"
+		}
+	},
 	"pushes": func(n int) string {
 		switch {
 		case n == 1:
@@ -174,6 +190,24 @@ type rowView struct {
 type tableView struct {
 	Rows   []rowView
 	HasCLA bool
+	HasLLM bool
+	View   string // "l" (lanes) or "f" (flat): keeps detail row ids unique, as each row can show in both
+	Cols   int    // column count, for the detail rows' full-width cell
+}
+
+// baseCols counts the columns every table has: PR, author, age, CI, you,
+// others and copilot.
+const baseCols = 7
+
+func newTable(view string, rows []rowView, snap Snapshot) tableView {
+	t := tableView{Rows: rows, HasCLA: snap.HasCLA, HasLLM: snap.HasLLM, View: view, Cols: baseCols}
+	if t.HasCLA {
+		t.Cols++
+	}
+	if t.HasLLM {
+		t.Cols++
+	}
+	return t
 }
 
 type pageView struct {
@@ -203,17 +237,18 @@ func buildView(snap Snapshot, now time.Time) pageView {
 		v.Refreshed = ago(now.Sub(snap.FetchedAt))
 	}
 	byLane := map[derive.Lane][]rowView{}
+	var flat []rowView
 	for i, r := range snap.Rows {
 		rv := rowView{Row: r, Idx: i}
 		byLane[r.Lane] = append(byLane[r.Lane], rv)
 		if r.Lane != derive.LaneMine {
-			v.Flat.Rows = append(v.Flat.Rows, rv)
+			flat = append(flat, rv)
 		}
 	}
-	v.Flat.HasCLA = snap.HasCLA
+	v.Flat = newTable("f", flat, snap)
 	for _, l := range derive.LaneOrder {
 		if rows := byLane[l]; len(rows) > 0 {
-			v.Lanes = append(v.Lanes, laneView{Lane: l, Rows: rows, Table: tableView{Rows: rows, HasCLA: snap.HasCLA}})
+			v.Lanes = append(v.Lanes, laneView{Lane: l, Rows: rows, Table: newTable("l", rows, snap)})
 		}
 	}
 	return v

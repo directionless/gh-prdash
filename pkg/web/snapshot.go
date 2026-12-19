@@ -12,6 +12,7 @@ import (
 	"github.com/directionless/gh-prdash/pkg/config"
 	"github.com/directionless/gh-prdash/pkg/derive"
 	"github.com/directionless/gh-prdash/pkg/github"
+	"github.com/directionless/gh-prdash/pkg/reviews"
 )
 
 const refreshTimeout = 60 * time.Second
@@ -22,6 +23,14 @@ type Fetcher interface {
 	FetchOpenPRs(ctx context.Context, repo config.Repo) ([]github.PR, error)
 }
 
+// ReviewSource loads the stored LLM reviews and the current persona revisions.
+type ReviewSource interface {
+	Load(ctx context.Context) (byPR map[reviews.PRKey][]reviews.Review, personaRevs map[string]string, err error)
+}
+
+// reviewHost is where every dashboard PR lives.
+const reviewHost = "github.com"
+
 // Snapshot is one consistent view of the dashboard data.
 type Snapshot struct {
 	Viewer    string
@@ -29,12 +38,14 @@ type Snapshot struct {
 	FetchedAt time.Time
 	Errors    []string // "owner/name: <err>"; also viewer lookup failure
 	HasCLA    bool     // any configured repo has a CLA check
+	HasLLM    bool     // a review source is configured
 }
 
 // Store holds the latest snapshot and refreshes it.
 type Store struct {
 	cfg     *config.Config
 	fetcher Fetcher
+	src     ReviewSource // nil: no LLM column
 	now     func() time.Time
 	repos   map[string]config.Repo
 	hasCLA  bool
@@ -45,16 +56,20 @@ type Store struct {
 	stop   <-chan struct{} // closed when Run's context is done; nil before Run
 
 	mu      sync.Mutex
-	viewer  string                 // from the last successful lookup
-	lastPRs map[string][]github.PR // last good PRs per "owner/name"
+	viewer  string                             // from the last successful lookup
+	lastPRs map[string][]github.PR             // last good PRs per "owner/name"
+	byPR    map[reviews.PRKey][]reviews.Review // last good reviews
+	revs    map[string]string                  // persona revisions from the last good load
 	current Snapshot
 }
 
-// NewStore returns a store with an empty snapshot; call Refresh or Run to fill it.
-func NewStore(cfg *config.Config, f Fetcher, now func() time.Time) *Store {
+// NewStore returns a store with an empty snapshot; call Refresh or Run to fill
+// it. A nil src hides the LLM column.
+func NewStore(cfg *config.Config, f Fetcher, src ReviewSource, now func() time.Time) *Store {
 	s := &Store{
 		cfg:     cfg,
 		fetcher: f,
+		src:     src,
 		now:     now,
 		repos:   map[string]config.Repo{},
 		lastPRs: map[string][]github.PR{},
@@ -65,7 +80,7 @@ func NewStore(cfg *config.Config, f Fetcher, now func() time.Time) *Store {
 			s.hasCLA = true
 		}
 	}
-	s.current = Snapshot{HasCLA: s.hasCLA}
+	s.current = Snapshot{HasCLA: s.hasCLA, HasLLM: src != nil}
 	return s
 }
 
@@ -84,8 +99,9 @@ type repoResult struct {
 	err error
 }
 
-// Refresh fetches every repo concurrently and rebuilds the snapshot. A repo
-// that fails keeps its last good PRs and adds an entry to Errors.
+// Refresh fetches every repo and the reviews concurrently and rebuilds the
+// snapshot. A repo that fails keeps its last good PRs, and a review load that
+// fails keeps the last good reviews; each adds an entry to Errors.
 func (s *Store) Refresh(ctx context.Context) {
 	s.refreshMu.Lock()
 	defer s.refreshMu.Unlock()
@@ -97,9 +113,15 @@ func (s *Store) Refresh(ctx context.Context) {
 		wg        sync.WaitGroup
 		viewer    string
 		viewerErr error
+		byPR      map[reviews.PRKey][]reviews.Review
+		revs      map[string]string
+		srcErr    error
 	)
 	results := make([]repoResult, len(s.cfg.Repos))
 	wg.Add(1 + len(s.cfg.Repos))
+	if s.src != nil {
+		wg.Go(func() { byPR, revs, srcErr = s.src.Load(ctx) })
+	}
 	go func() {
 		defer wg.Done()
 		viewer, viewerErr = s.fetcher.Viewer(ctx)
@@ -131,6 +153,14 @@ func (s *Store) Refresh(ctx context.Context) {
 		}
 		s.lastPRs[key] = results[i].prs
 	}
+	if s.src != nil {
+		if srcErr != nil {
+			errs = append(errs, fmt.Sprintf("reviews: %v", srcErr))
+			slog.Warn("loading reviews failed", "err", srcErr)
+		} else {
+			s.byPR, s.revs = byPR, revs
+		}
+	}
 
 	fetched := false
 	for i := range s.cfg.Repos {
@@ -148,12 +178,17 @@ func (s *Store) Refresh(ctx context.Context) {
 	if fetched {
 		fetchedAt = now
 	}
+	rows := derive.BuildRows(all, s.viewer, s.repos, s.cfg.CopilotLogin, s.cfg.IgnoreLogins, now)
+	if s.src != nil {
+		derive.AttachLLM(rows, reviewHost, s.byPR, s.revs)
+	}
 	s.current = Snapshot{
 		Viewer:    s.viewer,
-		Rows:      derive.BuildRows(all, s.viewer, s.repos, s.cfg.CopilotLogin, s.cfg.IgnoreLogins, now),
+		Rows:      rows,
 		FetchedAt: fetchedAt,
 		Errors:    errs,
 		HasCLA:    s.hasCLA,
+		HasLLM:    s.src != nil,
 	}
 }
 

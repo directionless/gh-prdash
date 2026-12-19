@@ -72,7 +72,8 @@ type Row struct {
 	CLA, CI Status
 	Reviews Reviews
 	Lane    Lane
-	DiffURL string // PR.URL + "/files"
+	DiffURL string      // PR.URL + "/files"
+	LLM     []LLMReview // newest per (engine, persona), sorted by engine then persona; set by AttachLLM
 }
 
 func chooseLane(pr github.PR, viewer string, rv Reviews, cla, ci Status) Lane {

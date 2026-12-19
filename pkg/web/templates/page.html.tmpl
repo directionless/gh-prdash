@@ -11,11 +11,18 @@
 <th data-k="you" data-type="num"><span>you</span> <span class="arrow"></span></th>
 <th data-k="others" data-type="num"><span>others</span> <span class="arrow"></span></th>
 <th data-k="copilot" data-type="num"><span>copilot</span> <span class="arrow"></span></th>
+{{- if .HasLLM}}
+<th data-k="llm" data-type="num"><span>my LLMs</span> <span class="arrow"></span></th>
+{{- end}}
 </tr></thead>
 <tbody>
 {{- $has := .HasCLA}}
+{{- $hasLLM := .HasLLM}}
+{{- $view := .View}}
+{{- $cols := .Cols}}
 {{- range .Rows}}
-<tr data-idx="{{.Idx}}" data-draft="{{.PR.IsDraft}}" data-sort-pr="{{.PR.Number}}" data-sort-author="{{lower .PR.Author}}" data-sort-age="{{.AgeDays}}" data-sort-cla="{{statusKey .CLA}}" data-sort-ci="{{statusKey .CI}}" data-sort-you="{{youKey .Reviews.Viewer.State}}" data-sort-others="{{len .Reviews.Others}}" data-sort-copilot="{{copilotKey .Reviews.Copilot.Verdict}}"{{if .PR.IsDraft}} class="draft"{{end}}>
+{{- $idx := .Idx}}
+<tr data-idx="{{.Idx}}" data-draft="{{.PR.IsDraft}}" data-sort-pr="{{.PR.Number}}" data-sort-author="{{lower .PR.Author}}" data-sort-age="{{.AgeDays}}" data-sort-cla="{{statusKey .CLA}}" data-sort-ci="{{statusKey .CI}}" data-sort-you="{{youKey .Reviews.Viewer.State}}" data-sort-others="{{len .Reviews.Others}}" data-sort-copilot="{{copilotKey .Reviews.Copilot.Verdict}}"{{if $hasLLM}} data-sort-llm="{{llmKey .Row}}"{{end}}{{if .PR.IsDraft}} class="draft"{{end}}>
 <td class="pr"><a href="{{.PR.URL}}" title="{{.PR.Title}}"><span class="repo">{{.PR.Repo}}</span>#{{.PR.Number}}</a> <a class="diff" href="{{.DiffURL}}" title="Files changed"><span class="add">+{{.PR.Additions}}</span> <span class="del">−{{.PR.Deletions}}</span></a>{{if .PR.IsDraft}} <span class="pill n">draft</span>{{end}}<span class="title" title="{{.PR.Title}}">{{.PR.Title}}</span></td>
 <td>{{.PR.Author}}</td>
 <td class="age{{if ge .AgeDays 14}} old{{end}}">{{age .AgeDays}}</td>
@@ -26,7 +33,18 @@
 <td class="status">{{with .Reviews.Viewer}}{{if .State}}{{template "person" .}}{{if .Stale}}<br><span class="sub">{{pushes .PushesSince}}</span>{{else if .Outdated}}<br><span class="sub">approval on an older commit</span>{{end}}{{else}}<span class="dash">—</span>{{end}}{{end}}</td>
 <td>{{range .Reviews.Others}}{{template "person" .}}{{else}}<span class="dash">—</span>{{end}}</td>
 <td class="status">{{with .Reviews.Copilot}}{{if .Verdict}}{{if .URL}}<a class="pill {{verdictClass .Verdict}}{{if .Stale}} stale{{end}}" href="{{.URL}}" title="copilot: {{verdictLabel .Verdict}}{{if .Stale}} (older commit){{end}}">{{verdictLabel .Verdict}}</a>{{else}}<span class="pill {{verdictClass .Verdict}}{{if .Stale}} stale{{end}}">{{verdictLabel .Verdict}}</span>{{end}}{{end}}{{if .LastFailed}}<span class="pill r" title="Copilot's latest review attempt failed">failed</span>{{end}}{{if not (or .Verdict .LastFailed)}}<span class="dash">—</span>{{end}}{{end}}</td>
+{{- if $hasLLM}}
+<td class="llm">{{range $n, $r := .LLM}}<button type="button" class="pill {{llmClass .Verdict}}{{if .Stale}} stale{{end}}" data-detail="d-{{$view}}-{{$idx}}-{{$n}}" aria-expanded="false" title="{{.Summary}}">{{.Engine}}·{{.Persona}}{{if .PersonaChanged}} <span class="mark">changed</span>{{end}}{{if .Truncated}} <span class="mark">truncated</span>{{end}}</button>{{else}}<span class="dash">—</span>{{end}}</td>
+{{- end}}
 </tr>
+{{- $draft := .PR.IsDraft}}
+{{- range $n, $r := .LLM}}
+<tr class="llm-detail" data-for="{{$idx}}" data-draft="{{$draft}}" id="d-{{$view}}-{{$idx}}-{{$n}}" hidden><td colspan="{{$cols}}">
+<div class="llm-head"><b>{{.Engine}}·{{.Persona}}</b> <span class="pill {{llmClass .Verdict}}">{{.Verdict}}</span>{{if .Stale}} <span class="sub">on an older commit</span>{{end}}{{if .PersonaChanged}} <span class="sub">persona changed since</span>{{end}}{{if .Truncated}} <span class="sub">diff truncated</span>{{end}}{{with .Model}} <span class="sub">{{.}}</span>{{end}}</div>
+<p>{{.Summary}}</p>
+<pre>{{.Details}}</pre>
+</td></tr>
+{{- end}}
 {{- end}}
 </tbody>
 </table>

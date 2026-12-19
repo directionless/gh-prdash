@@ -10,10 +10,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/directionless/gh-prdash/pkg/config"
 	"github.com/directionless/gh-prdash/pkg/derive"
 	"github.com/directionless/gh-prdash/pkg/github"
+	"github.com/directionless/gh-prdash/pkg/reviews"
 )
 
 // fetch drives h and returns the status, headers and body.
@@ -36,7 +38,7 @@ func pageFor(t *testing.T, cfg *config.Config, errs map[string]error, prs ...git
 	t.Helper()
 	f := &fakeFetcher{viewer: "me"}
 	f.set(errs, map[string][]github.PR{"o/r": prs})
-	s := NewStore(cfg, f, fixedNow)
+	s := NewStore(cfg, f, nil, fixedNow)
 	s.Refresh(context.Background())
 	return Handler(s, slog.New(slog.DiscardHandler)), f
 }
@@ -142,7 +144,7 @@ func TestPageStaleAndErrors(t *testing.T) {
 
 	f := &fakeFetcher{viewer: "me"}
 	f.set(map[string]error{"o/r": io.ErrUnexpectedEOF}, nil)
-	s := NewStore(oneRepoCfg(), f, fixedNow)
+	s := NewStore(oneRepoCfg(), f, nil, fixedNow)
 	s.Refresh(context.Background())
 	body = getPage(t, Handler(s, slog.New(slog.DiscardHandler)))
 	if !strings.Contains(body, "o/r: unexpected EOF") {
@@ -151,7 +153,7 @@ func TestPageStaleAndErrors(t *testing.T) {
 }
 
 func TestPageLoading(t *testing.T) {
-	s := NewStore(oneRepoCfg(), &fakeFetcher{}, fixedNow)
+	s := NewStore(oneRepoCfg(), &fakeFetcher{}, nil, fixedNow)
 	body := getPage(t, Handler(s, slog.New(slog.DiscardHandler)))
 	if !strings.Contains(body, "loading") {
 		t.Error("no loading state")
@@ -232,7 +234,7 @@ func (f *ctxFetcher) FetchOpenPRs(ctx context.Context, r config.Repo) ([]github.
 func TestRefreshSurvivesAbortedRequest(t *testing.T) {
 	f := &ctxFetcher{fakeFetcher{viewer: "me"}}
 	f.set(nil, map[string][]github.PR{"o/r": {wpr(1, "x")}})
-	s := NewStore(oneRepoCfg(), f, fixedNow)
+	s := NewStore(oneRepoCfg(), f, nil, fixedNow)
 	h := Handler(s, slog.New(slog.DiscardHandler))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel() // the browser went away before the refresh ran
@@ -255,5 +257,61 @@ func TestStatusKeyGroupsNoneWithFail(t *testing.T) {
 	}
 	if !(key(derive.StatusFail) < key(derive.StatusPending) && key(derive.StatusPending) < key(derive.StatusPass)) {
 		t.Error("want fail < pending < pass")
+	}
+}
+
+func TestPageLLMColumn(t *testing.T) {
+	p := wpr(1, "x")
+	src := &fakeSource{
+		byPR: map[reviews.PRKey][]reviews.Review{
+			{Host: "github.com", Owner: "O", Repo: "R", Number: 1}: {{
+				Engine: "claude", Persona: "security", PersonaRev: "old", HeadSHA: "c2",
+				Verdict: reviews.Red, Truncated: true, CreatedAt: time.Unix(1, 0),
+				Summary: "<script>alert(1)</script>", Details: "<script>alert(1)</script>\nline two",
+			}},
+		},
+		revs: map[string]string{"security": "new"},
+	}
+	f := &fakeFetcher{viewer: "me"}
+	f.set(nil, map[string][]github.PR{"o/r": {p}})
+	s := NewStore(oneRepoCfg(), f, src, fixedNow)
+	s.Refresh(t.Context())
+	body := getPage(t, Handler(s, slog.New(slog.DiscardHandler)))
+
+	if !strings.Contains(body, `<th data-k="llm" data-type="num"><span>my LLMs</span>`) {
+		t.Error("no my LLMs header")
+	}
+	if !strings.Contains(body, `data-sort-llm="4"`) { // the only review is stale
+		t.Error("no llm sort key")
+	}
+	button := regexp.MustCompile(`<button type="button" class="pill r stale" data-detail="d-l-0-0"[^>]*title="&lt;script&gt;alert\(1\)&lt;/script&gt;"[^>]*>claude·security`)
+	if !button.MatchString(body) {
+		t.Error("no review button")
+	}
+	for _, mark := range []string{">changed<", ">truncated<"} {
+		if !strings.Contains(body, mark) {
+			t.Errorf("no %s marker", mark)
+		}
+	}
+	detail := regexp.MustCompile(`<tr class="llm-detail" data-for="0" data-draft="false" id="d-l-0-0" hidden><td colspan="8">`)
+	if !detail.MatchString(body) {
+		t.Error("no hidden detail row in the lanes view")
+	}
+	if !strings.Contains(body, `id="d-f-0-0" hidden`) {
+		t.Error("no hidden detail row in the flat view")
+	}
+	if !strings.Contains(body, "<pre>&lt;script&gt;alert(1)&lt;/script&gt;\nline two</pre>") {
+		t.Error("details not escaped in a pre")
+	}
+	if strings.Contains(body, "<script>alert") {
+		t.Error("raw script in page")
+	}
+}
+
+func TestPageNoLLMColumn(t *testing.T) {
+	h, _ := pageFor(t, oneRepoCfg(), nil, wpr(1, "x"))
+	body := getPage(t, h)
+	if strings.Contains(body, "my LLMs") || strings.Contains(body, "llm-detail") {
+		t.Error("LLM column present without a review source")
 	}
 }
