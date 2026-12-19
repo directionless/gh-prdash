@@ -216,15 +216,17 @@ func TestFetchedAtOnlyAdvancesOnSuccess(t *testing.T) {
 }
 
 type fakeSource struct {
-	mu   sync.Mutex
-	byPR map[reviews.PRKey][]reviews.Review
-	revs map[string]string
-	err  error
+	mu       sync.Mutex
+	byPR     map[reviews.PRKey][]reviews.Review
+	revs     map[string]string
+	err      error
+	deadline time.Time // of the last Load's context
 }
 
-func (f *fakeSource) Load(context.Context) (map[reviews.PRKey][]reviews.Review, map[string]string, error) {
+func (f *fakeSource) Load(ctx context.Context) (map[reviews.PRKey][]reviews.Review, map[string]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.deadline, _ = ctx.Deadline()
 	if f.err != nil {
 		return nil, nil, f.err
 	}
@@ -269,6 +271,17 @@ func TestReviewSourceErrorKeepsLast(t *testing.T) {
 	}
 	if len(snap.Errors) != 1 || snap.Errors[0] != "reviews: pull failed" {
 		t.Fatalf("errors = %v", snap.Errors)
+	}
+}
+
+func TestReviewSourceTimeout(t *testing.T) {
+	f := &fakeFetcher{viewer: "me"}
+	f.set(nil, map[string][]github.PR{"o/a": {pr("o/a", 1, "x")}})
+	src := oneReview()
+	s := NewStore(testCfg(), f, src, fixedNow)
+	s.Refresh(t.Context())
+	if latest := time.Now().Add(reviewTimeout); src.deadline.IsZero() || src.deadline.After(latest) {
+		t.Fatalf("review source deadline %v, want by %v", src.deadline, latest)
 	}
 }
 

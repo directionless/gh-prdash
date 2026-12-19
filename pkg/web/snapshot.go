@@ -15,7 +15,12 @@ import (
 	"github.com/directionless/gh-prdash/pkg/reviews"
 )
 
-const refreshTimeout = 60 * time.Second
+const (
+	refreshTimeout = 60 * time.Second
+	// reviewTimeout bounds the review source within a refresh, so a dead
+	// store remote can't hold every refresh for refreshTimeout.
+	reviewTimeout = 20 * time.Second
+)
 
 // Fetcher is the part of the GitHub client the store needs.
 type Fetcher interface {
@@ -120,7 +125,11 @@ func (s *Store) Refresh(ctx context.Context) {
 	results := make([]repoResult, len(s.cfg.Repos))
 	wg.Add(1 + len(s.cfg.Repos))
 	if s.src != nil {
-		wg.Go(func() { byPR, revs, srcErr = s.src.Load(ctx) })
+		wg.Go(func() {
+			lctx, cancel := context.WithTimeout(ctx, reviewTimeout)
+			defer cancel()
+			byPR, revs, srcErr = s.src.Load(lctx)
+		})
 	}
 	go func() {
 		defer wg.Done()
