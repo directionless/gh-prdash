@@ -34,7 +34,12 @@ GOLANGCI_LINT_VERSION := 2.15.0
 ACTIONLINT_VERSION := 1.7.12
 ZIZMOR_VERSION     := 1.33.1
 
-.PHONY: help hooks build test lint workflows guard vuln check dist clean release-major release-minor release-patch
+# The container runtime and image tag for the LLM review engines (see
+# Containerfile). Not part of `make check`: it needs a runtime and the network.
+CONTAINER    ?= container
+ENGINE_IMAGE ?= prdash-engine:latest
+
+.PHONY: help hooks build test lint workflows guard vuln check engine-image dist clean release-major release-minor release-patch
 
 help:
 	@echo "make hooks    use .githooks/ in this clone (once per clone)"
@@ -45,6 +50,7 @@ help:
 	@echo "make guard    no secrets, home paths or big files in git"
 	@echo "make vuln     govulncheck (needs the network)"
 	@echo "make check    lint, workflows, guard, test and vuln: everything CI checks"
+	@echo "make engine-image  build the LLM review engine image ($(ENGINE_IMAGE)) with $(CONTAINER)"
 	@echo "make dist     release binaries and SHA256SUMS in $(DIST)/"
 	@echo "make release-patch|minor|major   tag the next version and push the tag"
 	@echo "version: $(VERSION)"
@@ -88,6 +94,9 @@ vuln:
 	go run $(GOVULNCHECK) ./...
 
 check: lint workflows guard test vuln
+
+engine-image:
+	$(CONTAINER) build -t $(ENGINE_IMAGE) -f Containerfile .
 
 # One binary per platform, plus SHA256SUMS: what goes on a GitHub release.
 dist:

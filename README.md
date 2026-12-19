@@ -25,6 +25,28 @@ The config is JSON, read from `-config FILE`, else `$XDG_CONFIG_HOME/prdash/conf
 - `ignore_logins`: reviewers to leave out of the "others" list, for example bots that review as users.
 - `listen`: the address to serve on. It must be loopback (`127.0.0.1`, `::1` or `localhost`). Default `127.0.0.1:8765`.
 - `refresh_minutes`: how often to refetch from GitHub, at least 1. Default 5.
+- `store`: `{"url": ...}`, the git remote the reviews are committed to. Required for `review`.
+- `personas_dir`: the folder of persona files. Default `personas/` next to the config file.
+- `engines`: engine definitions (`name`, `model`, `command`, `diff_args`, `repo_args`, `sandbox` as `container` or `none`, `runtime`, `image`). The built-in `claude` engine is used unless you name it here to override its model or more.
+- `review_timeout_minutes`: how long one engine run may take. Default 10.
+
+## Private LLM reviews
+
+`gh-prdash review <PR>` has LLM engines review a pull request, one review per persona (security, slop, conventions...), and commits each to a private git repo (the store). The dashboard's "my LLMs" column shows them. Nothing is posted to GitHub.
+
+Setup:
+
+1. `cp -r personas.example personas` and edit them. Each file is a persona; `personas_dir` in the config points elsewhere.
+2. Create an empty private repo on Forgejo (or any git host you can push to) and set `store.url` in the config to its URL. See `config.example.json`.
+3. `make engine-image` builds `prdash-engine:latest` with Apple `container` (override with `CONTAINER=` and `ENGINE_IMAGE=`).
+4. Run `claude setup-token`, store the token in 1Password, and add it to `op.env` as `CLAUDE_CODE_OAUTH_TOKEN` (see `op.env.example`).
+5. `op run --env-file=op.env -- ./gh-prdash review <PR>`. Flags: `-persona` and `-engine` (repeatable) narrow the run, `-force` reruns a review that already exists.
+
+Verify the image with `container run --rm prdash-engine:latest claude --version`.
+
+The accepted risk: the engine container holds `CLAUDE_CODE_OAUTH_TOKEN`, and the model inside it can run Bash on the PR's code, which is untrusted. A malicious PR could try to make it leak the token. Only that one variable enters the container, and the only mount is a throwaway clone at `/work`, so no other secrets, ssh agent or home directory are reachable. The token is long-lived and tied to your subscription, so a leak could be used for anything that subscription can do until you revoke it. Review PRs from sources you are willing to take that risk on.
+
+An engine with `"sandbox": "none"` runs its command directly on your machine instead of in a container. prdash then refuses Bash: the built-in claude engine runs with no tools on the diff, or Read, Grep and Glob on a repo clone. That limits what a hostile PR can do, but it is no isolation: the process has your user's file access and network, and a custom `command` is only as safe as you make it.
 
 ## Trying it for real
 
