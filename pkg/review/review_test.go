@@ -442,12 +442,15 @@ func TestRunParallelPerEngine(t *testing.T) {
 	var mu sync.Mutex
 	running, peak := 0, 0
 	release := make(chan struct{})
+	// Once one review finishes, the next can start and bring running back
+	// to 2, so release must only be closed the first time.
+	closeRelease := sync.OnceFunc(func() { close(release) })
 	exec := func(ctx context.Context, a []string, d string, env []string, in string) (string, error) {
 		mu.Lock()
 		running++
 		peak = max(peak, running)
 		if running == 2 {
-			close(release)
+			closeRelease()
 		}
 		mu.Unlock()
 		select {
