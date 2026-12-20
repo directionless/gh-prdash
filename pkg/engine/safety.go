@@ -255,7 +255,7 @@ var (
 var (
 	claudeInteractiveHelp = helpCheck{
 		[]string{"--help"},
-		[]string{"--restricted", "--strict-mcp-config", "--permission-mode"},
+		[]string{"--restricted", "--strict-mcp-config", "--permission-mode", "--tools"},
 		"Claude Code is too old (update it, or rebuild the engine image)",
 	}
 	codexInteractiveHelp = helpCheck{

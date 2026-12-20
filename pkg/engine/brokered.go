@@ -25,7 +25,12 @@ type Broker interface {
 // Broker upstreams: the services the engines' tokens are for.
 const (
 	upstreamAnthropic = "anthropic"
-	upstreamOpenAI    = "openai"
+	// upstreamOpenAI is "backend-api" because codex picks its ChatGPT API
+	// paths by whether chatgpt_base_url contains "/backend-api": without it,
+	// codex's TUI asks for /api/codex/... paths that chatgpt.com/backend-api
+	// doesn't serve, and fails at start with "workspace routing discovery
+	// failed". The URL the broker forwards to is unchanged.
+	upstreamOpenAI = "backend-api"
 )
 
 // BrokerUpstreams are the broker's upstreams, by name.

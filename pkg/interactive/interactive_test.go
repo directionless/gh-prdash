@@ -279,3 +279,22 @@ func TestRunCancelledLeavesOut(t *testing.T) {
 		t.Errorf("instructions printed: %q", h.out.String())
 	}
 }
+
+func TestRunNoChangesDeletesTemp(t *testing.T) {
+	h := newHarness(t, false)
+	h.d.Session = func(_ context.Context, s engine.Session) error {
+		h.sessions = append(h.sessions, s)
+		return nil
+	}
+	if _, err := Run(t.Context(), h.d, h.key, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Dir(h.sessions[0].OutDir)
+	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+		_ = os.RemoveAll(tmp)
+		t.Errorf("temp dir %s still exists: %v", tmp, err)
+	}
+	if !strings.Contains(h.out.String(), "no changes") {
+		t.Errorf("out = %q", h.out.String())
+	}
+}

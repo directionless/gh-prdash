@@ -31,9 +31,14 @@ func (e Engine) InteractiveModel(flag string) string {
 }
 
 // interactiveHarness is the command run in the container for an interactive
-// session: the CLI without -p or exec, permissions bypassed (the container is
-// the sandbox), and prompt as its one positional argument. It is checked by
-// checkInteractiveArgv before use.
+// session: the CLI without -p or exec, and prompt as its one positional
+// argument. Codex runs with approvals and its own sandbox bypassed (the
+// container is the sandbox). Claude keeps --restricted, which refuses
+// bypassPermissions, so it runs in auto mode (a classifier approves routine
+// commands and edits and asks the person at the terminal about the rest),
+// with its tools named: restricted mode drops Bash unless --tools names it,
+// and "default" doesn't count. It is checked by checkInteractiveArgv before
+// use.
 func (e Engine) interactiveHarness(model, prompt string) []string {
 	if e.IsCodex() {
 		argv := []string{e.Command[0]}
@@ -46,12 +51,14 @@ func (e Engine) interactiveHarness(model, prompt string) []string {
 	if model != "" {
 		argv = append(argv, "--model", model)
 	}
-	return append(argv, "--permission-mode", "bypassPermissions", prompt)
+	// --restricted confines the file tools to the working directories, so
+	// /prdash must be added to be readable.
+	return append(argv, "--add-dir", "/prdash", "--tools", claudeInteractiveTools, "--permission-mode", "auto", prompt)
 }
 
 var (
 	claudeInteractiveBool   = map[string]bool{"--restricted": true, "--strict-mcp-config": true}
-	claudeInteractiveValued = map[string]bool{"--model": true, "--permission-mode": true}
+	claudeInteractiveValued = map[string]bool{"--model": true, "--permission-mode": true, "--tools": true, "--add-dir": true}
 	codexInteractiveBool    = map[string]bool{"--dangerously-bypass-approvals-and-sandbox": true}
 	codexInteractiveValued  = map[string]bool{"--model": true, "-m": true}
 	// claudeInteractiveRequired must be in a claude interactive argv.
@@ -60,7 +67,7 @@ var (
 
 // checkInteractiveArgv checks an interactive argv (argv[0] is the command)
 // against its own allowlists: only the flags listed above, --permission-mode
-// only bypassPermissions, exactly one positional (the prompt), last and not
+// only auto, --tools only claudeInteractiveTools, exactly one positional (the prompt), last and not
 // starting with -, and for claude both required flags. Interactive sessions
 // run only in a container, which is what makes the bypass flags safe.
 func (e Engine) checkInteractiveArgv(argv []string) error {
@@ -106,8 +113,14 @@ func (e Engine) checkInteractiveArgv(argv []string) error {
 			if val == "" || strings.HasPrefix(val, "-") {
 				return fmt.Errorf("%s needs a value that doesn't start with -", name)
 			}
-			if name == "--permission-mode" && val != "bypassPermissions" {
-				return fmt.Errorf("--permission-mode must be bypassPermissions, not %q", val)
+			if name == "--permission-mode" && val != "auto" {
+				return fmt.Errorf("--permission-mode must be auto, not %q", val)
+			}
+			if name == "--add-dir" && val != "/prdash" {
+				return fmt.Errorf("--add-dir must be /prdash, not %q", val)
+			}
+			if name == "--tools" && val != claudeInteractiveTools {
+				return fmt.Errorf("--tools must be %s, not %q", claudeInteractiveTools, val)
 			}
 			seen[name] = true
 		default:
@@ -129,7 +142,10 @@ func (e Engine) checkInteractiveArgv(argv []string) error {
 			}
 		}
 		if !seen["--permission-mode"] {
-			return errors.New("argv lacks --permission-mode bypassPermissions")
+			return errors.New("argv lacks --permission-mode auto")
+		}
+		if !seen["--tools"] {
+			return errors.New("argv lacks --tools " + claudeInteractiveTools)
 		}
 	} else if !seen["--dangerously-bypass-approvals-and-sandbox"] {
 		return errors.New("argv lacks --dangerously-bypass-approvals-and-sandbox")
@@ -188,11 +204,13 @@ var interactiveGitVars = []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_CO
 type Session struct {
 	Prompt             string
 	Model              string // already resolved (InteractiveModel)
+	Term               string // the terminal type for TERM, "" for none; set by RunInteractive
 	WorkDir            string // throwaway clone → /work
 	ContextDir         string // → /prdash:ro
 	OutDir             string // → /out
 	BaseStart, PRStart string // SHAs of <base> and pr when cloned
 	Broker             Broker
+	Debug              bool // keep the harness's own logs: codex writes them to /out/codex-log
 }
 
 // interactiveStarted is the file interactiveWrap creates in the out dir
@@ -214,10 +232,18 @@ const interactiveStarted = ".prdash-started"
 // path in the tree as ambiguous. It exits with the harness's status.
 // printf, not ':', creates the marker: a failed redirection on a special
 // built-in would end the shell.
+// claudeInteractiveState is the container's ~/.claude.json for a claude
+// session: first-run setup done and /work and /prdash trusted, so claude opens straight
+// on the seeded prompt instead of asking for a theme and folder trust.
+const claudeInteractiveState = `{"hasCompletedOnboarding":true,"projects":{"/work":{"hasTrustDialogAccepted":true},"/prdash":{"hasTrustDialogAccepted":true}}}`
+
 const interactiveWrap = `out="$1"; base="$2"; pr="$3"; shift 3
 if [ -n "${` + codexAuthVar + `+x}" ]; then
   (` + codexWriteSignIn + `) || { echo 'prdash: could not write codex sign-in' >&2; exit 1; }
   ` + codexUnset + `
+fi
+if [ "$1" = claude ] && [ ! -e "$HOME/.claude.json" ]; then
+  printf '%s' '` + claudeInteractiveState + `' > "$HOME/.claude.json"
 fi
 printf '' > "$out/` + interactiveStarted + `" 2>/dev/null
 trap : INT
@@ -240,12 +266,24 @@ func (e Engine) interactiveArgv(s Session, name string, l launch) []string {
 	for _, v := range interactiveGitVars {
 		argv = append(argv, "-e", v)
 	}
+	if s.Term != "" {
+		argv = append(argv, "-e", "TERM")
+	}
+	if s.Debug && e.IsCodex() {
+		argv = append(argv, "-e", "RUST_LOG")
+	}
 	argv = append(argv,
 		"-v", s.WorkDir+":/work", "-v", s.ContextDir+":/prdash:ro", "-v", s.OutDir+":/out",
 		"-w", "/work", e.Image,
 		"sh", "-c", interactiveWrap, "sh", "/out", s.BaseStart, s.PRStart)
 	return append(argv, e.interactiveHarness(s.Model, s.Prompt)...)
 }
+
+// claudeInteractiveTools are the tools a claude session gets: enough to
+// read, edit, run commands and commit.
+const claudeInteractiveTools = "Bash,Read,Edit,Write,Grep,Glob"
+
+var termRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$`)
 
 var shaRE = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
@@ -325,14 +363,39 @@ func (e Engine) interactiveOnce(ctx context.Context, run Exec, term TermExec, s 
 		return fmt.Errorf("engine %q: %w", e.Name, err)
 	}
 	defer revoke()
+	if e.IsCodex() {
+		brokerURL := ""
+		if s.Broker != nil {
+			brokerURL = s.Broker.URL()
+		}
+		for i, kv := range env {
+			if strings.HasPrefix(kv, codexConfigVar+"=") {
+				env[i] = codexConfigVar + "=" + codexInteractiveConfig(brokerURL, s.Debug)
+			}
+		}
+	}
 	name, err := containerName()
 	if err != nil {
 		return err
+	}
+	// The harnesses draw full-screen UIs, which need the terminal type. It
+	// isn't secret, but it comes from the host, so only a plain name passes.
+	s.Term = os.Getenv("TERM")
+	if !termRE.MatchString(s.Term) {
+		s.Term = ""
 	}
 	argv := e.interactiveArgv(s, name, l)
 	env = append(env,
 		"GIT_AUTHOR_NAME="+interactiveGitName, "GIT_AUTHOR_EMAIL="+interactiveGitEmail,
 		"GIT_COMMITTER_NAME="+interactiveGitName, "GIT_COMMITTER_EMAIL="+interactiveGitEmail)
+	if s.Term != "" {
+		env = append(env, "TERM="+s.Term)
+	}
+	if s.Debug && e.IsCodex() {
+		// codex's log level; its log goes to /out/codex-log (see
+		// codexInteractiveConfig).
+		env = append(env, "RUST_LOG=debug")
+	}
 	if err := term(ctx, argv, env); err != nil {
 		if ctx.Err() != nil {
 			e.stop(ctx, run, name)

@@ -77,6 +77,29 @@ func codexConfig(brokerURL string) string {
 	return b.String()
 }
 
+// codexInteractiveConfig is the container's config.toml for an interactive
+// codex session: codexConfig's privacy settings, /work trusted (so the TUI
+// opens on the prompt instead of asking), and, with a broker, the built-in
+// openai provider pointed at it with openai_base_url. The TUI's start-up
+// workspace check (account routing) fails with codexConfig's custom
+// [model_providers.prdash]; the requests and broker routes are the same.
+func codexInteractiveConfig(brokerURL string, debug bool) string {
+	var b strings.Builder
+	if debug {
+		// For prdash -debug: codex's own log, kept in the out dir.
+		b.WriteString("log_dir = \"/out/codex-log\"\n")
+	}
+	if brokerURL != "" {
+		root := brokerURL + "/" + upstreamOpenAI
+		b.WriteString("openai_base_url = " + quote(root+"/codex") + "\n")
+		b.WriteString("chatgpt_base_url = " + quote(root+"/") + "\n")
+	}
+	b.WriteString("\n[analytics]\nenabled = false\n")
+	b.WriteString("\n[features]\napps = false\nplugins = false\n")
+	b.WriteString("\n[projects.\"/work\"]\ntrust_level = \"trusted\"\n")
+	return b.String()
+}
+
 // IsCodex reports whether the engine runs the codex CLI, and so gets its
 // safety check and, in a container, the container's sign-in.
 func (e Engine) IsCodex() bool {

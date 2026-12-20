@@ -41,7 +41,7 @@ ANTHROPIC_BASE_URL=http://<gw>:<port>/anthropic
   `/<upstream>/<path>` goes to that upstream's base URL plus `<path>`.
   Upstreams are fixed in `engine.BrokerUpstreams`:
   `anthropic` → `https://api.anthropic.com`,
-  `openai` → `https://chatgpt.com/backend-api`.
+  `backend-api` → `https://chatgpt.com/backend-api` (codex's paths depend on its base URL containing `/backend-api`, so the name matters).
   The broker looks for a placeholder in `Authorization` (with or without a
   scheme) and `X-Api-Key`, and refuses the request (403) unless every auth
   header carries a placeholder that is granted, unexpired and granted for
@@ -95,9 +95,9 @@ users never to sign in there and to exit and start a new session instead.
   container's `config.toml` (`codexConfig`, passed in `PRDASH_CODEX_CONFIG`
   and written by `codexSetup` next to auth.json):
   - `model_provider = "prdash"`, a `[model_providers.prdash]` with
-    `base_url = "<broker>/openai/codex"`, `wire_api = "responses"`,
+    `base_url = "<broker>/backend-api/codex"`, `wire_api = "responses"`,
     `requires_openai_auth = true`
-  - `chatgpt_base_url = "<broker>/openai/"`
+  - `chatgpt_base_url = "<broker>/backend-api/"`
 
   This follows OpenAI's "sign in with ChatGPT through a gateway" and
   Tailscale Aperture's codex-subscription setup.

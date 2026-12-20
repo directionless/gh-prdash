@@ -66,3 +66,19 @@ func TestInteractiveUnknownHarness(t *testing.T) {
 		t.Errorf("stderr:\n%s", stderr)
 	}
 }
+
+func TestHeldWriter(t *testing.T) {
+	var out bytes.Buffer
+	h := &heldWriter{w: &out}
+	_, _ = h.Write([]byte("a\n"))
+	h.hold()
+	_, _ = h.Write([]byte("b\n"))
+	if out.String() != "a\n" {
+		t.Fatalf("while held, out = %q", out.String())
+	}
+	h.release()
+	_, _ = h.Write([]byte("c\n"))
+	if out.String() != "a\nb\nc\n" {
+		t.Errorf("out = %q", out.String())
+	}
+}

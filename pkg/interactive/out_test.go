@@ -206,7 +206,7 @@ func TestPrintInstructions(t *testing.T) {
 
 	b.Reset()
 	PrintInstructions(&b, Output{Dir: "/tmp/prdash-interactive-1/out"}, meta)
-	if !strings.Contains(b.String(), "no changes") || !strings.Contains(b.String(), "rm -rf /tmp/prdash-interactive-1\n") {
+	if !strings.Contains(b.String(), "no changes") || strings.Contains(b.String(), "rm -rf") {
 		t.Errorf("got:\n%s", b.String())
 	}
 }

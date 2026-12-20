@@ -18,6 +18,7 @@ const interactiveClaudeHelp = `Usage: claude [options] [prompt]
   --permission-mode <mode>   permission mode
   --restricted               restricted mode
   --strict-mcp-config        only --mcp-config servers
+  --tools <tools...>         built-in tools
 `
 
 const interactiveCodexHelp = `Usage: codex [OPTIONS] [PROMPT]
@@ -55,7 +56,7 @@ func TestInteractiveModel(t *testing.T) {
 
 func TestInteractiveHarness(t *testing.T) {
 	claude, codex := interactiveEngines()
-	if got, want := claude.interactiveHarness("opus", "hi"), []string{"claude", "--restricted", "--strict-mcp-config", "--model", "opus", "--permission-mode", "bypassPermissions", "hi"}; !slices.Equal(got, want) {
+	if got, want := claude.interactiveHarness("opus", "hi"), []string{"claude", "--restricted", "--strict-mcp-config", "--model", "opus", "--add-dir", "/prdash", "--tools", claudeInteractiveTools, "--permission-mode", "auto", "hi"}; !slices.Equal(got, want) {
 		t.Errorf("claude harness = %q, want %q", got, want)
 	}
 	if got, want := codex.interactiveHarness("", "hi"), []string{"codex", "--dangerously-bypass-approvals-and-sandbox", "hi"}; !slices.Equal(got, want) {
@@ -83,21 +84,27 @@ func TestCheckInteractiveArgv(t *testing.T) {
 		{"claude ok", claude, cArgv, ""},
 		{"codex ok", codex, xArgv, ""},
 		{"codex ok with -m", codex, []string{"codex", "-m", "o3", "--dangerously-bypass-approvals-and-sandbox", "hi"}, ""},
-		{"claude ok with = forms", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--model=opus", "--permission-mode=bypassPermissions", "hi"}, ""},
+		{"claude ok with = forms", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--model=opus", "--tools=" + claudeInteractiveTools, "--permission-mode=auto", "hi"}, ""},
 		{"claude without --restricted", claude, slices.DeleteFunc(slices.Clone(cArgv), func(a string) bool { return a == "--restricted" }), "--restricted"},
 		{"claude without --strict-mcp-config", claude, slices.DeleteFunc(slices.Clone(cArgv), func(a string) bool { return a == "--strict-mcp-config" }), "--strict-mcp-config"},
-		{"claude with -p", claude, []string{"claude", "-p", "--restricted", "--strict-mcp-config", "--permission-mode", "bypassPermissions", "hi"}, "-p"},
-		{"claude with --tools Bash", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--permission-mode", "bypassPermissions", "--tools", "Bash", "hi"}, "--tools"},
-		{"claude with dontAsk", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--permission-mode", "dontAsk", "hi"}, "bypassPermissions"},
-		{"claude with = dontAsk", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--permission-mode=dontAsk", "hi"}, "bypassPermissions"},
+		{"claude with -p", claude, []string{"claude", "-p", "--restricted", "--strict-mcp-config", "--tools", claudeInteractiveTools, "--permission-mode", "auto", "hi"}, "-p"},
+		{"claude with --tools Bash", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--tools", claudeInteractiveTools, "--permission-mode", "auto", "--tools", "Bash", "hi"}, "--tools"},
+		{"claude with dontAsk", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--permission-mode", "dontAsk", "hi"}, "must be auto"},
+		{"claude with = dontAsk", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--permission-mode=dontAsk", "hi"}, "must be auto"},
+		{"claude with --add-dir /", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--add-dir", "/", "--tools", claudeInteractiveTools, "--permission-mode", "auto", "hi"}, "--add-dir must be /prdash"},
+		{"claude with --add-dir=/etc", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--add-dir=/etc", "--tools", claudeInteractiveTools, "--permission-mode", "auto", "hi"}, "--add-dir must be /prdash"},
+		{"claude with bypassPermissions", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--tools", claudeInteractiveTools, "--permission-mode", "bypassPermissions", "hi"}, "must be auto"},
+		{"claude with --tools default", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--tools", "default", "--permission-mode", "auto", "hi"}, "--tools must be"},
+		{"claude with --tools=Bash", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--tools=Bash", "--permission-mode", "auto", "hi"}, "--tools must be"},
+		{"claude without --tools", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--permission-mode", "auto", "hi"}, "argv lacks --tools"},
 		{"claude without permission mode", claude, []string{"claude", "--restricted", "--strict-mcp-config", "hi"}, "--permission-mode"},
-		{"prompt starting with -", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--permission-mode", "bypassPermissions", "-hi"}, "-hi"},
-		{"prompt after --", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--permission-mode", "bypassPermissions", "--", "hi"}, "--"},
+		{"prompt starting with -", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--tools", claudeInteractiveTools, "--permission-mode", "auto", "-hi"}, "-hi"},
+		{"prompt after --", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--tools", claudeInteractiveTools, "--permission-mode", "auto", "--", "hi"}, "--"},
 		{"two positionals", claude, append(slices.Clone(cArgv), "more"), "positional"},
 		{"no positional", claude, cArgv[:len(cArgv)-1], "no prompt"},
-		{"positional not last", claude, []string{"claude", "--restricted", "hi", "--strict-mcp-config", "--permission-mode", "bypassPermissions"}, "last"},
-		{"model value starts with -", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--model", "--tools", "--permission-mode", "bypassPermissions", "hi"}, "--model"},
-		{"model = value starts with -", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--model=-x", "--permission-mode", "bypassPermissions", "hi"}, "--model"},
+		{"positional not last", claude, []string{"claude", "--restricted", "hi", "--strict-mcp-config", "--tools", claudeInteractiveTools, "--permission-mode", "auto"}, "last"},
+		{"model value starts with -", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--model", "--tools", "--tools", claudeInteractiveTools, "--permission-mode", "auto", "hi"}, "--model"},
+		{"model = value starts with -", claude, []string{"claude", "--restricted", "--strict-mcp-config", "--model=-x", "--tools", claudeInteractiveTools, "--permission-mode", "auto", "hi"}, "--model"},
 		{"codex model value starts with -", codex, []string{"codex", "--model", "-x", "--dangerously-bypass-approvals-and-sandbox", "hi"}, "--model"},
 		{"codex with exec", codex, []string{"codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "hi"}, "positional"},
 		{"codex with ignore-user-config", codex, []string{"codex", "--ignore-user-config", "--dangerously-bypass-approvals-and-sandbox", "hi"}, "--ignore-user-config"},
@@ -256,20 +263,52 @@ func realSession() Session {
 	return Session{Prompt: "fix it", Model: "opus", WorkDir: "/w", ContextDir: "/c", OutDir: "/o", BaseStart: sha1, PRStart: sha2}
 }
 
+func TestRunInteractiveTermFiltered(t *testing.T) {
+	for _, tc := range []struct{ term, want string }{
+		{"xterm-ghostty", "TERM=xterm-ghostty"},
+		{"", ""},
+		{"x;rm -rf /", ""},
+		{"-oops", ""},
+	} {
+		resetHelpCache(t)
+		t.Setenv(tokenVar, "tok-1234567890")
+		t.Setenv("TERM", tc.term)
+		claude, _ := interactiveEngines()
+		f := &fakeExec{help: interactiveClaudeHelp}
+		term := &fakeTerm{}
+		if err := claude.RunInteractive(t.Context(), f.run, term.run, realSession()); err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		for _, kv := range term.env {
+			if strings.HasPrefix(kv, "TERM=") {
+				got = kv
+			}
+		}
+		if got != tc.want || (tc.want == "") == containsSeq(term.argv, []string{"-e", "TERM"}) {
+			t.Errorf("TERM %q: env %q, argv %q; want %q", tc.term, got, term.argv, tc.want)
+		}
+	}
+}
+
 func TestRunInteractiveEnv(t *testing.T) {
 	resetHelpCache(t)
 	t.Setenv(tokenVar, "tok-1234567890")
 	t.Setenv("PATH", "/bin")
 	t.Setenv("HOME", "/fakehome")
 	t.Setenv("SOMETHING_ELSE", "nope")
+	t.Setenv("TERM", "xterm-256color")
 	claude, _ := interactiveEngines()
 	f := &fakeExec{help: interactiveClaudeHelp}
 	term := &fakeTerm{}
 	if err := claude.RunInteractive(t.Context(), f.run, term.run, realSession()); err != nil {
 		t.Fatal(err)
 	}
+	if !containsSeq(term.argv, []string{"-e", "TERM"}) {
+		t.Errorf("argv = %q, want -e TERM", term.argv)
+	}
 	want := []string{
-		"PATH=/bin", "HOME=/fakehome", tokenVar + "=tok-1234567890",
+		"PATH=/bin", "HOME=/fakehome", tokenVar + "=tok-1234567890", "TERM=xterm-256color",
 		"GIT_AUTHOR_NAME=prdash interactive", "GIT_AUTHOR_EMAIL=interactive@prdash.invalid",
 		"GIT_COMMITTER_NAME=prdash interactive", "GIT_COMMITTER_EMAIL=interactive@prdash.invalid",
 	}
@@ -324,7 +363,7 @@ func TestRunInteractiveCodexBrokered(t *testing.T) {
 	if strings.Contains(all, access) || strings.Contains(all, "real-refresh-secret") || strings.Contains(all, "sk-should-not-travel") {
 		t.Fatalf("a real token reached the container: env %q", term.env)
 	}
-	if envValue(term.env, codexConfigVar) != codexConfig(b.URL()) || len(b.grants) != 1 || b.revoked != 1 {
+	if envValue(term.env, codexConfigVar) != codexInteractiveConfig(b.URL(), false) || len(b.grants) != 1 || b.revoked != 1 {
 		t.Errorf("env = %q, grants %d, revoked %d", term.env, len(b.grants), b.revoked)
 	}
 }
@@ -637,5 +676,38 @@ echo a > a.txt && git add a.txt && git commit -qm a`
 		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
 			t.Errorf("%s mode = %v, %v", name, fi.Mode(), err)
 		}
+	}
+}
+
+func TestInteractiveWrapClaudeState(t *testing.T) {
+	dir, base, pr := wrapRepo(t)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, tc := range []struct{ name, existing, want string }{
+		{"fresh home", "", claudeInteractiveState},
+		{"existing state kept", `{"mine":1}`, `{"mine":1}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			p := filepath.Join(home, ".claude.json")
+			if tc.existing != "" {
+				if err := os.WriteFile(p, []byte(tc.existing), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.CommandContext(t.Context(), "sh", "-c", interactiveWrap, "sh", t.TempDir(), base, pr, "claude", "hi")
+			cmd.Dir = dir
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("wrapper: %v: %s", err, output)
+			}
+			got, err := os.ReadFile(p)
+			if err != nil || string(got) != tc.want {
+				t.Errorf(".claude.json = %q, %v; want %q", got, err, tc.want)
+			}
+		})
 	}
 }

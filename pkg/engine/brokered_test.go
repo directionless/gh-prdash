@@ -146,7 +146,7 @@ plugins = false
 		t.Errorf("no broker:\n%s", got)
 	}
 	want = `model_provider = "prdash"
-chatgpt_base_url = "http://192.168.64.1:4567/openai/"
+chatgpt_base_url = "http://192.168.64.1:4567/backend-api/"
 
 [analytics]
 enabled = false
@@ -157,11 +157,32 @@ plugins = false
 
 [model_providers.prdash]
 name = "prdash"
-base_url = "http://192.168.64.1:4567/openai/codex"
+base_url = "http://192.168.64.1:4567/backend-api/codex"
 wire_api = "responses"
 requires_openai_auth = true
 `
 	if got := codexConfig("http://192.168.64.1:4567"); got != want {
 		t.Errorf("broker:\n%s", got)
+	}
+}
+
+func TestCodexInteractiveConfig(t *testing.T) {
+	got := codexInteractiveConfig("http://192.168.64.1:4567", false)
+	for _, want := range []string{
+		`openai_base_url = "http://192.168.64.1:4567/backend-api/codex"`,
+		`chatgpt_base_url = "http://192.168.64.1:4567/backend-api/"`,
+		"[analytics]\nenabled = false",
+		"apps = false\nplugins = false",
+		"[projects.\"/work\"]\ntrust_level = \"trusted\"",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("config lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "model_provider") {
+		t.Errorf("interactive config has a custom provider:\n%s", got)
+	}
+	if plain := codexInteractiveConfig("", false); strings.Contains(plain, "base_url") || !strings.Contains(plain, "trust_level") {
+		t.Errorf("config without a broker:\n%s", plain)
 	}
 }

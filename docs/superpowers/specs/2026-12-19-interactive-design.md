@@ -130,8 +130,12 @@ Built in code from the engine's model; nothing from `command`,
 `diff_args` or `repo_args`.
 
 - claude: `claude --restricted --strict-mcp-config --model <m>
-  --permission-mode bypassPermissions <prompt>`, tools left at their
-  default (the container is the sandbox).
+  --add-dir /prdash --tools Bash,Read,Edit,Write,Grep,Glob
+  --permission-mode auto <prompt>`. (Changed after the first real runs:
+  `--restricted` refuses `bypassPermissions`, drops Bash unless `--tools`
+  names it (`default` doesn't), and confines file tools to the working
+  directories, hence `--add-dir /prdash`. `acceptEdits` prompted for
+  ordinary git commands; auto mode lets a classifier approve routine work.)
 - codex: `codex --model <m> --dangerously-bypass-approvals-and-sandbox
   <prompt>` (interactive, not `exec`), run behind `codexSetup` so the
   same `config.toml` (analytics, apps, plugins off; proxy provider) and
@@ -241,7 +245,7 @@ programs in the terminal's settings.
 - No persona loaded into the session.
 - `-model` falls back to the engine's `model`, then `opus` for claude and
   codex's own default.
-- Harness permission prompts off inside the container, matching how
+- (Superseded for claude, see above.) Harness permission prompts off inside the container, matching how
   reviews run.
 - Placeholder git identity in the container; the printed instructions
   reset the author on the host.

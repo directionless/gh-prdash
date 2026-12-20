@@ -67,7 +67,12 @@ func New(upstreams map[string]string) (*Broker, error) {
 				// SetURL joins the paths; the upstream prefix is stripped in ServeHTTP.
 			},
 			FlushInterval: -1, // stream responses (SSE) as they arrive
-			ErrorLog:      slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn),
+			// Status and path only: never headers or bodies.
+			ModifyResponse: func(resp *http.Response) error {
+				slog.Debug("token proxy response", "upstream", name, "status", resp.StatusCode, "path", resp.Request.URL.Path)
+				return nil
+			},
+			ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn),
 		}
 	}
 	return b, nil

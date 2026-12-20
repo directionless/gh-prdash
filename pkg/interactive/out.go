@@ -130,8 +130,6 @@ func PrintInstructions(w io.Writer, o Output, meta github.PRMeta) {
 	if len(o.Branches) == 0 {
 		if !o.Uncommitted {
 			fmt.Fprintln(w, "interactive: the session produced no changes")
-			fmt.Fprintf(w, "%s holds a copy of the PR's diff and private reviews; delete it when you're done:\n  rm -rf %s\n",
-				filepath.Dir(o.Dir), shellQuote(filepath.Dir(o.Dir)))
 			return
 		}
 		fmt.Fprintf(w, "interactive: no patches, but uncommitted changes are in %s\n", o.Dir)
