@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/directionless/gh-prdash/pkg/persona"
@@ -130,6 +131,9 @@ func OSTermExec(ctx context.Context, argv, env []string) error {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // argv is built and checked by RunInteractive
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	// SIGTERM, not the default SIGKILL, so the runtime CLI can restore the
+	// terminal; WaitDelay kills it if it doesn't exit.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = stopTimeout
 	return cmd.Run()
 }

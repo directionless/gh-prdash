@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -193,5 +194,26 @@ func TestOSExecStdoutWhenNoStderr(t *testing.T) {
 	_, err := OSExec(t.Context(), []string{"sh", "-c", "echo usage limit reached; exit 1"}, "", nil, "")
 	if err == nil || !strings.Contains(err.Error(), "usage limit reached") {
 		t.Errorf("OSExec = %v, want stdout in the error when stderr is empty", err)
+	}
+}
+
+func TestOSTermExecCancelSendsSIGTERM(t *testing.T) {
+	ready := t.TempDir() + "/ready"
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		for i := 0; i < 500; i++ {
+			if _, err := os.Stat(ready); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
+	script := `trap 'kill $p; exit 7' TERM; sleep 5 & p=$!; : > "$READY"; wait`
+	err := OSTermExec(ctx, []string{"sh", "-c", script}, append(os.Environ(), "READY="+ready))
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 7 {
+		t.Fatalf("err = %v, want exit status 7 (SIGTERM caught)", err)
 	}
 }
