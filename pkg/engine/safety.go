@@ -250,6 +250,21 @@ var (
 	}
 )
 
+// The interactive session runs the bare CLI, so its help check lists the
+// top-level flags it uses.
+var (
+	claudeInteractiveHelp = helpCheck{
+		[]string{"--help"},
+		[]string{"--restricted", "--strict-mcp-config", "--permission-mode"},
+		"Claude Code is too old (update it, or rebuild the engine image)",
+	}
+	codexInteractiveHelp = helpCheck{
+		[]string{"--help"},
+		[]string{"--dangerously-bypass-approvals-and-sandbox", "--model"},
+		"codex is too old (update it, or rebuild the engine image)",
+	}
+)
+
 func (e Engine) checkHelp(ctx context.Context, run Exec, h helpCheck) error {
 	var argv, env []string
 	cmd := append([]string{e.Command[0]}, h.args...)
