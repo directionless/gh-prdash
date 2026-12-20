@@ -179,18 +179,10 @@ func TestPrintInstructionsQuotesDir(t *testing.T) {
 	}
 }
 
-func TestPrintInstructionsOwnIdentity(t *testing.T) {
-	var b bytes.Buffer
-	PrintInstructions(&b, Output{Dir: "/o", Branches: []BranchPatches{{"master", 1}, {"pr", 1}}}, github.PRMeta{Number: 1, BaseRef: "master"})
-	if strings.Contains(b.String(), "reset-author") {
-		t.Errorf("commits are the user's own, but the output rewrites them:\n%s", b.String())
-	}
-}
-
 func TestPrintInstructions(t *testing.T) {
 	meta := github.PRMeta{Repo: "o/r", Number: 42, BaseRef: "master"}
 	var b bytes.Buffer
-	PrintInstructions(&b, Output{Dir: "/tmp/x/out", Branches: []BranchPatches{{"master", 2}, {"pr", 1}}, Removed: []string{"link"}, ResetAuthor: true}, meta)
+	PrintInstructions(&b, Output{Dir: "/tmp/x/out", Branches: []BranchPatches{{"master", 2}, {"pr", 1}}, Removed: []string{"link"}}, meta)
 	s := b.String()
 	for _, w := range []string{
 		"/tmp/x/out", "master/  2 patches", "pr/      1 patch\n",

@@ -20,7 +20,6 @@ type Output struct {
 	Branches    []BranchPatches // sorted by name
 	Uncommitted bool            // out/uncommitted.diff is a regular file
 	Removed     []string        // non-regular entries deleted, names cleaned
-	ResetAuthor bool            // commits carry the placeholder identity: say how to rewrite it
 }
 
 // BranchPatches is one branch's directory of exported patches.
@@ -155,17 +154,13 @@ func PrintInstructions(w io.Writer, o Output, meta github.PRMeta) {
 			fmt.Fprintf(w, "%s/ (the PR's branch):\n", b.Name)
 			fmt.Fprintf(w, "  gh pr checkout %d\n", meta.Number)
 			fmt.Fprintf(w, "  git am %s/*.patch\n", pdir)
-			if o.ResetAuthor {
-				fmt.Fprintf(w, "  %s HEAD~%d\n", reset, b.Patches)
-			}
+			fmt.Fprintf(w, "  %s HEAD~%d\n", reset, b.Patches)
 		case meta.BaseRef != "" && b.Name == sanitizeRef(meta.BaseRef):
 			base := shellQuote("origin/" + meta.BaseRef)
 			fmt.Fprintf(w, "%s/ (the PR's base branch):\n", b.Name)
 			fmt.Fprintf(w, "  git switch -c interactive-%d %s\n", meta.Number, base)
 			fmt.Fprintf(w, "  git am %s/*.patch\n", pdir)
-			if o.ResetAuthor {
-				fmt.Fprintf(w, "  %s %s\n", reset, base)
-			}
+			fmt.Fprintf(w, "  %s %s\n", reset, base)
 		default:
 			fmt.Fprintf(w, "%s/ is a branch the agent made; apply it onto whichever branch it was started from (the base or the PR's branch):\n", b.Name)
 			fmt.Fprintf(w, "  git am %s/*.patch\n", pdir)

@@ -209,11 +209,7 @@ type Session struct {
 	ContextDir         string // → /prdash:ro
 	OutDir             string // → /out
 	BaseStart, PRStart string // SHAs of <base> and pr when cloned
-	// GitName and GitEmail are the identity commits in the container are
-	// made with: the user's own, so the patches need no rewriting. Empty or
-	// unusable values fall back to a placeholder identity.
-	GitName, GitEmail string
-	Broker            Broker
+	Broker             Broker
 
 	caCert string // the broker's CA (PEM) when it serves HTTPS; set by RunInteractive
 }
@@ -300,27 +296,6 @@ func (e Engine) interactiveArgv(s Session, name string, l launch) []string {
 // claudeInteractiveTools are the tools a claude session gets: enough to
 // read, edit, run commands and commit.
 const claudeInteractiveTools = "Bash,Read,Edit,Write,Grep,Glob"
-
-// GitIdentity is the identity an interactive session commits with: name
-// and email if both are usable (non-empty, at most 200 bytes, no control
-// characters or angle brackets), else the placeholder.
-func GitIdentity(name, email string) (string, string) {
-	usable := func(v string) bool {
-		return v != "" && len(v) <= 200 && !strings.ContainsAny(v, "<>") &&
-			!strings.ContainsFunc(v, func(r rune) bool { return r < 0x20 || r == 0x7f })
-	}
-	if usable(name) && usable(email) {
-		return name, email
-	}
-	return interactiveGitName, interactiveGitEmail
-}
-
-// IsPlaceholderIdentity reports whether a session given name and email
-// commits as the placeholder identity.
-func IsPlaceholderIdentity(name, email string) bool {
-	n, _ := GitIdentity(name, email)
-	return n == interactiveGitName
-}
 
 var termRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$`)
 
@@ -435,10 +410,9 @@ func (e Engine) interactiveOnce(ctx context.Context, run Exec, term TermExec, s 
 		s.Term = ""
 	}
 	argv := e.interactiveArgv(s, name, l)
-	gitName, gitEmail := GitIdentity(s.GitName, s.GitEmail)
 	env = append(env,
-		"GIT_AUTHOR_NAME="+gitName, "GIT_AUTHOR_EMAIL="+gitEmail,
-		"GIT_COMMITTER_NAME="+gitName, "GIT_COMMITTER_EMAIL="+gitEmail)
+		"GIT_AUTHOR_NAME="+interactiveGitName, "GIT_AUTHOR_EMAIL="+interactiveGitEmail,
+		"GIT_COMMITTER_NAME="+interactiveGitName, "GIT_COMMITTER_EMAIL="+interactiveGitEmail)
 	if s.Term != "" {
 		env = append(env, "TERM="+s.Term)
 	}

@@ -247,10 +247,7 @@ programs in the terminal's settings.
   codex's own default.
 - (Superseded for claude, see above.) Harness permission prompts off inside the container, matching how
   reviews run.
-- (Changed after real use: the container commits as the user's own git
-  `user.name`/`user.email`, so patches need no rewriting; the placeholder
-  is only a fallback, and only then do the instructions reset the author.)
-  Placeholder git identity in the container; the printed instructions
+- Placeholder git identity in the container; the printed instructions
   reset the author on the host.
 - Temp dir kept after exit, not cleaned up.
 - 2h cap on a session's proxy grants.
