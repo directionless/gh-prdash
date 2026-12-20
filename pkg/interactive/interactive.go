@@ -96,6 +96,11 @@ func Run(ctx context.Context, d Deps, key reviews.PRKey, o Options) (Output, err
 		return Output{}, fmt.Errorf("resolve base: %w", err)
 	}
 	baseStart = strings.TrimSpace(baseStart)
+	prStart, err := d.Git(ctx, clone, "rev-parse", "--verify", "refs/heads/pr")
+	if err != nil {
+		return Output{}, fmt.Errorf("resolve pr: %w", err)
+	}
+	prStart = strings.TrimSpace(prStart)
 	branch := "pr"
 	if o.Base {
 		if _, err := d.Git(ctx, clone, "checkout", "--quiet", meta.BaseRef); err != nil {
@@ -125,17 +130,30 @@ func Run(ctx context.Context, d Deps, key reviews.PRKey, o Options) (Output, err
 		ContextDir: ctxDir,
 		OutDir:     outDir,
 		BaseStart:  baseStart,
-		PRStart:    meta.HeadSHA,
+		PRStart:    prStart,
 		Broker:     o.Broker,
 	})
 
 	cleanup()
+	if ctx.Err() != nil {
+		// Cancelled: the container may still be writing to out, so
+		// leave it as it is.
+		warnf(d, "interactive: cancelled; whatever the session exported is in %s, unchecked", outDir)
+		return Output{Dir: outDir}, serr
+	}
 	out, lerr := ListOut(outDir)
 	if d.Out != nil {
 		PrintInstructions(d.Out, out, meta)
 	}
 	if lerr != nil {
 		warnf(d, "list %s: %v", outDir, lerr)
+	}
+	// The harness ran and exited non-zero: its work is above, so that is
+	// a warning, not a failure.
+	var he *engine.HarnessExitError
+	if errors.As(serr, &he) {
+		warnf(d, "interactive: warning: %v", serr)
+		serr = nil
 	}
 	return out, errors.Join(serr, lerr)
 }

@@ -19,6 +19,9 @@ import (
 const (
 	baseSHA = "0123456789abcdef0123456789abcdef01234567"
 	headSHA = "89abcdef0123456789abcdef0123456789abcdef"
+	// prSHA is what refs/heads/pr resolves to in the clone: the clone, not
+	// the PR's metadata, is the starting point.
+	prSHA = "fedcba9876543210fedcba9876543210fedcba98"
 )
 
 type fakeRepos struct{ clone string }
@@ -92,6 +95,9 @@ func newHarness(t *testing.T, withReviews bool) *harness {
 			h.gitCalls = append(h.gitCalls, strings.Join(args, " "))
 			h.events = append(h.events, "git "+args[0])
 			if args[0] == "rev-parse" {
+				if args[len(args)-1] == "refs/heads/pr" {
+					return prSHA + "\n", nil
+				}
 				return baseSHA + "\n", nil
 			}
 			return "", nil
@@ -125,7 +131,7 @@ func TestRunPassesSession(t *testing.T) {
 	}
 	s := h.sessions[0]
 	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(s.OutDir)) })
-	if s.BaseStart != baseSHA || s.PRStart != headSHA || s.Model != "opus" {
+	if s.BaseStart != baseSHA || s.PRStart != prSHA || s.Model != "opus" {
 		t.Errorf("session = %+v", s)
 	}
 	ents, err := os.ReadDir(filepath.Join(s.ContextDir, "reviews"))
@@ -163,11 +169,11 @@ func TestRunBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(h.sessions[0].OutDir)) })
-	want := []string{"git rev-parse", "git checkout", "session"}
+	want := []string{"git rev-parse", "git rev-parse", "git checkout", "session"}
 	if strings.Join(h.events, ",") != strings.Join(want, ",") {
 		t.Errorf("events = %v", h.events)
 	}
-	if !slicesContains(h.gitCalls, "checkout --quiet master") {
+	if !slicesContains(h.gitCalls, "checkout --quiet master") || !slicesContains(h.gitCalls, "rev-parse --verify refs/heads/pr") {
 		t.Errorf("git calls = %v", h.gitCalls)
 	}
 	if !strings.Contains(h.sessions[0].Prompt, "on `master`") {
@@ -223,5 +229,53 @@ func TestRunNoReviews(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(h.sessions[0].OutDir)) })
 	if !strings.Contains(h.sessions[0].Prompt, "no reviews") {
 		t.Errorf("prompt = %q", h.sessions[0].Prompt)
+	}
+}
+
+func TestRunHarnessExitWarns(t *testing.T) {
+	h := newHarness(t, true)
+	h.sessErr = &engine.HarnessExitError{Err: errors.New("engine \"claude\": the session ended with exit status 3")}
+	o, err := Run(t.Context(), h.d, h.key, Options{})
+	if err != nil {
+		t.Fatalf("err = %v, want nil: the harness ran", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(o.Dir)) })
+	if !strings.Contains(h.warn.String(), "warning") || !strings.Contains(h.warn.String(), "exit status 3") {
+		t.Errorf("warn = %q", h.warn.String())
+	}
+	if !strings.Contains(h.out.String(), "git am") {
+		t.Errorf("instructions = %q", h.out.String())
+	}
+}
+
+// Cancelled: the container may still be writing, so out is left alone.
+func TestRunCancelledLeavesOut(t *testing.T) {
+	h := newHarness(t, true)
+	ctx, cancel := context.WithCancel(t.Context())
+	session := h.d.Session
+	h.d.Session = func(ctx context.Context, s engine.Session) error {
+		if err := session(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/", filepath.Join(s.OutDir, "link")); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		return context.Canceled
+	}
+	o, err := Run(ctx, h.d, h.key, Options{})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	out := h.sessions[0].OutDir
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(out)) })
+	if _, err := os.Lstat(filepath.Join(out, "link")); err != nil {
+		t.Errorf("link removed: %v", err)
+	}
+	if o.Dir != out || !strings.Contains(h.warn.String(), out) {
+		t.Errorf("output %+v, warn %q", o, h.warn.String())
+	}
+	if h.out.Len() != 0 {
+		t.Errorf("instructions printed: %q", h.out.String())
 	}
 }

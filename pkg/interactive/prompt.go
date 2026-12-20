@@ -34,8 +34,10 @@ func BuildPrompt(meta github.PRMeta, branch string, revs []reviews.Review) strin
 		case stale == 0:
 		case len(revs) == 1:
 			b.WriteString("; it is for an older commit than the PR's current head")
+		case stale == 1:
+			b.WriteString("; 1 is for an older commit than the PR's current head")
 		default:
-			fmt.Fprintf(&b, "; %d is for an older commit than the PR's current head", stale)
+			fmt.Fprintf(&b, "; %d are for older commits than the PR's current head", stale)
 		}
 		b.WriteString(". Read the reviews, then wait for the maintainer's question or request.\n")
 	}

@@ -24,6 +24,13 @@ func TestBuildPrompt(t *testing.T) {
 	}
 }
 
+func TestBuildPromptStaleCount(t *testing.T) {
+	revs := append(testReviews(), testReviews()[1])
+	if p := BuildPrompt(testMeta, "pr", revs); !contains(p, "3 reviews; 2 are for older commits") {
+		t.Errorf("prompt:\n%s", p)
+	}
+}
+
 func TestBuildPromptOnBase(t *testing.T) {
 	p := BuildPrompt(testMeta, "master", testReviews())
 	if !contains(p, "checked out in /work on `master`") {

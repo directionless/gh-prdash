@@ -1,12 +1,14 @@
 package interactive
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/directionless/gh-prdash/pkg/github"
 	"github.com/directionless/gh-prdash/pkg/reviews"
@@ -39,7 +41,8 @@ func ListOut(dir string) (Output, error) {
 		return o, err
 	}
 	remove := func(rel string) error {
-		o.Removed = append(o.Removed, reviews.StripControl(rel))
+		name := reviews.StripControl(rel)
+		o.Removed = append(o.Removed, name)
 		p := filepath.Join(dir, rel)
 		err := os.RemoveAll(p)
 		if err != nil {
@@ -51,7 +54,10 @@ func ListOut(dir string) (Output, error) {
 				}
 			}
 		}
-		return err
+		if err != nil {
+			return removeError(name, err)
+		}
+		return nil
 	}
 	for _, e := range top {
 		name := e.Name()
@@ -95,6 +101,17 @@ func ListOut(dir string) (Output, error) {
 	return o, nil
 }
 
+// removeError reports a failed removal by the cleaned name only. The os
+// error's path can be a nested name the container chose, control
+// characters and all, so only its errno is kept.
+func removeError(name string, err error) error {
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return fmt.Errorf("could not remove %s: %s", name, errno.Error())
+	}
+	return fmt.Errorf("could not remove %s", name)
+}
+
 func plural(n int) string {
 	if n == 1 {
 		return "1 patch"
@@ -113,6 +130,8 @@ func PrintInstructions(w io.Writer, o Output, meta github.PRMeta) {
 	if len(o.Branches) == 0 {
 		if !o.Uncommitted {
 			fmt.Fprintln(w, "interactive: the session produced no changes")
+			fmt.Fprintf(w, "%s holds a copy of the PR's diff and private reviews; delete it when you're done:\n  rm -rf %s\n",
+				filepath.Dir(o.Dir), shellQuote(filepath.Dir(o.Dir)))
 			return
 		}
 		fmt.Fprintf(w, "interactive: no patches, but uncommitted changes are in %s\n", o.Dir)

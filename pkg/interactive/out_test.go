@@ -136,6 +136,29 @@ func TestListOutUnreadableAndDirUncommitted(t *testing.T) {
 	}
 }
 
+// A removal that fails must not carry the container's nested names, with
+// their control characters, into the error.
+func TestListOutRemoveErrorIsClean(t *testing.T) {
+	d := t.TempDir()
+	leaf := filepath.Join(d, "bad!", "a", "leaf\x1b]52;c;QUJD\x07")
+	touchFile(t, leaf)
+	locked := filepath.Join(d, "bad!", "a")
+	if err := os.Chmod(locked, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	_, err := ListOut(d)
+	if err == nil {
+		t.Skip("removal succeeded (running as root?)")
+	}
+	if strings.ContainsAny(err.Error(), "\x1b\x07") || strings.Contains(err.Error(), "leaf") {
+		t.Errorf("err = %q", err)
+	}
+	if !strings.Contains(err.Error(), "bad!") {
+		t.Errorf("err = %q, want the top-level name", err)
+	}
+}
+
 func TestPrintInstructionsPROnly(t *testing.T) {
 	var b bytes.Buffer
 	PrintInstructions(&b, Output{Dir: "/o", Branches: []BranchPatches{{"pr", 1}}}, github.PRMeta{Number: 42, BaseRef: "master"})
@@ -182,8 +205,8 @@ func TestPrintInstructions(t *testing.T) {
 	}
 
 	b.Reset()
-	PrintInstructions(&b, Output{Dir: "/o"}, meta)
-	if !strings.Contains(b.String(), "no changes") {
+	PrintInstructions(&b, Output{Dir: "/tmp/prdash-interactive-1/out"}, meta)
+	if !strings.Contains(b.String(), "no changes") || !strings.Contains(b.String(), "rm -rf /tmp/prdash-interactive-1\n") {
 		t.Errorf("got:\n%s", b.String())
 	}
 }
