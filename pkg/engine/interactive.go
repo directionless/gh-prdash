@@ -210,8 +210,16 @@ type Session struct {
 	OutDir             string // → /out
 	BaseStart, PRStart string // SHAs of <base> and pr when cloned
 	Broker             Broker
-	Debug              bool // keep the harness's own logs: codex writes them to /out/codex-log
+
+	caCert string // the broker's CA (PEM) when it serves HTTPS; set by RunInteractive
 }
+
+// caCertVar carries the token proxy's CA certificate into a codex container
+// when the proxy serves HTTPS. It is public: only the proxy holds the key.
+const caCertVar = "PRDASH_CA_CERT"
+
+// caCertBroker is a Broker serving HTTPS, whose CA clients must trust.
+type caCertBroker interface{ CACertPEM() []byte }
 
 // interactiveStarted is the file interactiveWrap creates in the out dir
 // just before it runs the harness. Its presence tells a harness that ran
@@ -242,6 +250,12 @@ if [ -n "${` + codexAuthVar + `+x}" ]; then
   (` + codexWriteSignIn + `) || { echo 'prdash: could not write codex sign-in' >&2; exit 1; }
   ` + codexUnset + `
 fi
+if [ -n "${` + caCertVar + `+x}" ]; then
+  { cat /etc/ssl/certs/ca-certificates.crt 2>/dev/null; printf '%s\n' "$` + caCertVar + `"; } > "$HOME/.prdash-ca.pem" \
+    || { echo 'prdash: could not write the token proxy CA' >&2; exit 1; }
+  export CODEX_CA_CERTIFICATE="$HOME/.prdash-ca.pem"
+  unset ` + caCertVar + `
+fi
 if [ "$1" = claude ] && [ ! -e "$HOME/.claude.json" ]; then
   printf '%s' '` + claudeInteractiveState + `' > "$HOME/.claude.json"
 fi
@@ -269,8 +283,8 @@ func (e Engine) interactiveArgv(s Session, name string, l launch) []string {
 	if s.Term != "" {
 		argv = append(argv, "-e", "TERM")
 	}
-	if s.Debug && e.IsCodex() {
-		argv = append(argv, "-e", "RUST_LOG")
+	if s.caCert != "" {
+		argv = append(argv, "-e", caCertVar)
 	}
 	argv = append(argv,
 		"-v", s.WorkDir+":/work", "-v", s.ContextDir+":/prdash:ro", "-v", s.OutDir+":/out",
@@ -350,6 +364,17 @@ func (e Engine) interactiveOnce(ctx context.Context, run Exec, term TermExec, s 
 	if err := e.checkInteractiveArgv(e.interactiveHarness(s.Model, s.Prompt)); err != nil {
 		return fmt.Errorf("engine %q: %w", e.Name, err)
 	}
+	if e.IsCodex() && s.Broker != nil {
+		// Codex's start-up workspace check refuses a ChatGPT backend that
+		// isn't https, so an interactive codex session needs the proxy over
+		// HTTPS, and the container must trust its CA. Checked before any
+		// grant is made.
+		c, ok := s.Broker.(caCertBroker)
+		if !ok || len(c.CACertPEM()) == 0 {
+			return fmt.Errorf("engine %q: an interactive codex session needs the token proxy over HTTPS", e.Name)
+		}
+		s.caCert = string(c.CACertPEM())
+	}
 	env, err := e.Env(os.Getenv)
 	if err != nil {
 		return fmt.Errorf("engine %q: %w", e.Name, err)
@@ -370,7 +395,7 @@ func (e Engine) interactiveOnce(ctx context.Context, run Exec, term TermExec, s 
 		}
 		for i, kv := range env {
 			if strings.HasPrefix(kv, codexConfigVar+"=") {
-				env[i] = codexConfigVar + "=" + codexInteractiveConfig(brokerURL, s.Debug)
+				env[i] = codexConfigVar + "=" + codexInteractiveConfig(brokerURL)
 			}
 		}
 	}
@@ -391,10 +416,8 @@ func (e Engine) interactiveOnce(ctx context.Context, run Exec, term TermExec, s 
 	if s.Term != "" {
 		env = append(env, "TERM="+s.Term)
 	}
-	if s.Debug && e.IsCodex() {
-		// codex's log level; its log goes to /out/codex-log (see
-		// codexInteractiveConfig).
-		env = append(env, "RUST_LOG=debug")
+	if s.caCert != "" {
+		env = append(env, caCertVar+"="+s.caCert)
 	}
 	if err := term(ctx, argv, env); err != nil {
 		if ctx.Err() != nil {

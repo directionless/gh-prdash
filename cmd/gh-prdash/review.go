@@ -125,7 +125,7 @@ func reviewPRs(cfg *config.Config, targets []string, personaNames, engineNames [
 	}
 	engines := engine.Resolve(cfg.Engines)
 	if cfg.TokenProxy {
-		b, err := startBroker(ctx, engines)
+		b, err := startBroker(ctx, engines, false)
 		if err != nil {
 			return err
 		}
@@ -153,9 +153,10 @@ func reviewPRs(cfg *config.Config, targets []string, personaNames, engineNames [
 }
 
 // startBroker starts the token proxy on the address containers reach the
-// host on, with a port the system picks. With no engine in a container
+// host on, with a port the system picks, over HTTPS when https is set
+// (interactive codex needs it). With no engine in a container
 // there is nothing to proxy, and it returns nil.
-func startBroker(ctx context.Context, engines []engine.Engine) (*broker.Broker, error) {
+func startBroker(ctx context.Context, engines []engine.Engine, https bool) (*broker.Broker, error) {
 	runtime := ""
 	for _, e := range engines {
 		if e.Sandbox != engine.SandboxContainer || e.Off {
@@ -177,7 +178,11 @@ func startBroker(ctx context.Context, engines []engine.Engine) (*broker.Broker, 
 	if err != nil {
 		return nil, err
 	}
-	if err := b.Start(ctx, net.JoinHostPort(host, "0")); err != nil {
+	if https {
+		if _, err := b.StartTLS(ctx, host, net.JoinHostPort(host, "0")); err != nil {
+			return nil, err
+		}
+	} else if err := b.Start(ctx, net.JoinHostPort(host, "0")); err != nil {
 		return nil, err
 	}
 	slog.Info("token proxy listening", "url", b.URL())

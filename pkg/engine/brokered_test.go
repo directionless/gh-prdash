@@ -167,7 +167,7 @@ requires_openai_auth = true
 }
 
 func TestCodexInteractiveConfig(t *testing.T) {
-	got := codexInteractiveConfig("http://192.168.64.1:4567", false)
+	got := codexInteractiveConfig("http://192.168.64.1:4567")
 	for _, want := range []string{
 		`openai_base_url = "http://192.168.64.1:4567/backend-api/codex"`,
 		`chatgpt_base_url = "http://192.168.64.1:4567/backend-api/"`,
@@ -182,7 +182,7 @@ func TestCodexInteractiveConfig(t *testing.T) {
 	if strings.Contains(got, "model_provider") {
 		t.Errorf("interactive config has a custom provider:\n%s", got)
 	}
-	if plain := codexInteractiveConfig("", false); strings.Contains(plain, "base_url") || !strings.Contains(plain, "trust_level") {
+	if plain := codexInteractiveConfig(""); strings.Contains(plain, "base_url") || !strings.Contains(plain, "trust_level") {
 		t.Errorf("config without a broker:\n%s", plain)
 	}
 }

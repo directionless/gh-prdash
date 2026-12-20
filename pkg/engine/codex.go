@@ -83,12 +83,8 @@ func codexConfig(brokerURL string) string {
 // openai provider pointed at it with openai_base_url. The TUI's start-up
 // workspace check (account routing) fails with codexConfig's custom
 // [model_providers.prdash]; the requests and broker routes are the same.
-func codexInteractiveConfig(brokerURL string, debug bool) string {
+func codexInteractiveConfig(brokerURL string) string {
 	var b strings.Builder
-	if debug {
-		// For prdash -debug: codex's own log, kept in the out dir.
-		b.WriteString("log_dir = \"/out/codex-log\"\n")
-	}
 	if brokerURL != "" {
 		root := brokerURL + "/" + upstreamOpenAI
 		b.WriteString("openai_base_url = " + quote(root+"/codex") + "\n")

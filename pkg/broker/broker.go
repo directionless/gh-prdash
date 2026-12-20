@@ -36,8 +36,10 @@ type Broker struct {
 	grants map[string]*grant // placeholder → grant
 	now    func() time.Time  // tests replace it
 
-	ln  net.Listener
-	srv *http.Server
+	addr  net.Addr
+	tls   bool   // serving HTTPS (StartTLS)
+	caPEM []byte // the CA clients must trust, with StartTLS
+	srv   *http.Server
 }
 
 type grant struct {
@@ -86,19 +88,30 @@ func (b *Broker) Start(ctx context.Context, addr string) error {
 	if err != nil {
 		return fmt.Errorf("token proxy: listen on %s: %w", addr, err)
 	}
-	b.ln = ln
+	b.serve(ln, ln.Addr())
+	return nil
+}
+
+// serve serves ln in the background until Close. addr is the address
+// clients reach, for URL.
+func (b *Broker) serve(ln net.Listener, addr net.Addr) {
+	b.addr = addr
+	b.tls = b.caPEM != nil
 	b.srv = &http.Server{Handler: b, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := b.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Warn("token proxy stopped", "err", err)
 		}
 	}()
-	return nil
 }
 
-// URL is the broker's base URL, http://host:port, once started.
+// URL is the broker's base URL once started: http://host:port, or
+// https://host:port after StartTLS.
 func (b *Broker) URL() string {
-	return "http://" + b.ln.Addr().String()
+	if b.tls {
+		return "https://" + b.addr.String()
+	}
+	return "http://" + b.addr.String()
 }
 
 // Close stops the broker and forgets every grant.

@@ -73,6 +73,23 @@ whichever comes first. After that the proxy refuses the placeholder, model
 calls fail, and you start a new session. The container may keep running
 until you exit, but it can no longer reach the model.
 
+For codex the broker serves HTTPS. Codex's TUI checks the ChatGPT
+workspace at start (`account/read`, "workspace routing") and refuses a
+ChatGPT backend that isn't `https` ("workspace backend must use an HTTPS
+origin without credentials"); `codex exec` doesn't run that check, so
+reviews stay on plain HTTP. `broker.StartTLS` makes a CA for that one
+broker, signs a certificate for the gateway's IP address with it, and
+drops the CA's private key (the CA also carries an IP name constraint for
+that address, as defence in depth). The CA certificate
+(public) goes into the container as `PRDASH_CA_CERT`; the wrapper appends
+it to the image's system roots and points `CODEX_CA_CERTIFICATE` at the
+bundle. The container can't mint certificates with it: it has no key, and
+the key is discarded and never written anywhere. Interactive codex also uses codex's
+built-in provider (`openai_base_url = "<broker>/backend-api/codex"`)
+rather than `[model_providers.prdash]`, and trusts `/work`
+(`codexInteractiveConfig`). Interactive codex refuses to start behind a
+plain-HTTP broker.
+
 Accepted risk: nothing stops the user signing in from inside the session
 (claude's `/login`, codex's sign-in screen), which claude or codex may
 offer once the placeholder is refused. Doing so would put a real token,
@@ -152,7 +169,7 @@ scripts weren't kept; the method above is enough to redo it.
 
 ## How to tell it's working
 
-1. At startup: `token proxy listening url=http://192.168.64.1:<port>`.
+1. At startup: `token proxy listening url=http://192.168.64.1:<port>` (`https://` for an interactive codex session).
 2. After each review: `token proxy grant ended upstream=anthropic
    requests=N refused=0` with N > 0, and the review succeeded. The
    container only had a placeholder, so a successful review with N > 0
@@ -179,6 +196,12 @@ scripts weren't kept; the method above is enough to redo it.
   On by default since then. With no engine in a container, review starts
   no proxy. An unsupported runtime is an error that points at
   `"token_proxy": false`.
+- Proven on 2026-12-20: interactive claude and codex sessions through the
+  proxy, codex over HTTPS with the per-run CA, each ending in exported
+  patches. Review codex's paths moved from `/api/codex/...` to `/wham/...`
+  with the route rename to `backend-api` (same upstream); the request list
+  in "Codex's config file" predates that and should be rechecked on the
+  next codex upgrade.
 - Codex accepts the fake-signature JWTs, so it reads their claims without
   verifying them. A future codex that verifies them would break the
   proxy, not leak a token.

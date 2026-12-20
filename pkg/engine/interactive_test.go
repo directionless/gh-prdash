@@ -348,11 +348,36 @@ func TestRunInteractiveEnv(t *testing.T) {
 	})
 }
 
+// tlsBroker is a fakeBroker serving HTTPS.
+type tlsBroker struct{ fakeBroker }
+
+func (*tlsBroker) URL() string { return "https://192.168.64.1:4567" }
+func (*tlsBroker) CACertPEM() []byte {
+	return []byte("-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n")
+}
+
+func TestRunInteractiveCodexNeedsHTTPSBroker(t *testing.T) {
+	resetHelpCache(t)
+	writeAuth(t, codexHome(t), time.Now().Add(5*24*time.Hour))
+	_, codex := interactiveEngines()
+	b := &fakeBroker{}
+	term := &fakeTerm{}
+	s := realSession()
+	s.Model, s.Broker = "", b
+	err := codex.RunInteractive(t.Context(), (&fakeExec{help: interactiveCodexHelp}).run, term.run, s)
+	if err == nil || !strings.Contains(err.Error(), "HTTPS") || term.argv != nil {
+		t.Fatalf("err = %v, term ran: %v", err, term.argv != nil)
+	}
+	if len(b.grants) != 0 {
+		t.Errorf("granted %d placeholders before refusing", len(b.grants))
+	}
+}
+
 func TestRunInteractiveCodexBrokered(t *testing.T) {
 	resetHelpCache(t)
 	access := writeAuth(t, codexHome(t), time.Now().Add(5*24*time.Hour))
 	_, codex := interactiveEngines()
-	b := &fakeBroker{}
+	b := &tlsBroker{}
 	term := &fakeTerm{}
 	s := realSession()
 	s.Model, s.Broker = "", b
@@ -363,8 +388,24 @@ func TestRunInteractiveCodexBrokered(t *testing.T) {
 	if strings.Contains(all, access) || strings.Contains(all, "real-refresh-secret") || strings.Contains(all, "sk-should-not-travel") {
 		t.Fatalf("a real token reached the container: env %q", term.env)
 	}
-	if envValue(term.env, codexConfigVar) != codexInteractiveConfig(b.URL(), false) || len(b.grants) != 1 || b.revoked != 1 {
+	if envValue(term.env, codexConfigVar) != codexInteractiveConfig(b.URL()) || len(b.grants) != 1 || b.revoked != 1 {
 		t.Errorf("env = %q, grants %d, revoked %d", term.env, len(b.grants), b.revoked)
+	}
+	if envValue(term.env, caCertVar) != string(b.CACertPEM()) || !containsSeq(term.argv, []string{"-e", caCertVar}) {
+		t.Errorf("CA not passed: env %q", term.env)
+	}
+}
+
+func TestInteractiveWrapInstallsCA(t *testing.T) {
+	dir, base, pr := wrapRepo(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(caCertVar, "PRDASH-CA")
+	agent := `[ -z "${` + caCertVar + `+x}" ] || exit 9
+[ "$CODEX_CA_CERTIFICATE" = "$HOME/.prdash-ca.pem" ] || exit 8
+grep -q PRDASH-CA "$CODEX_CA_CERTIFICATE" || exit 7`
+	if code, _ := runWrap(t, dir, base, pr, agent); code != 0 {
+		t.Fatalf("exit = %d", code)
 	}
 }
 
@@ -709,5 +750,26 @@ func TestInteractiveWrapClaudeState(t *testing.T) {
 				t.Errorf(".claude.json = %q, %v; want %q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestInteractiveWrapCAFailsClosed(t *testing.T) {
+	dir, base, pr := wrapRepo(t)
+	home := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(home, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home) // a file: nothing can be written under it
+	t.Setenv(caCertVar, "PRDASH-CA")
+	ran := filepath.Join(t.TempDir(), "ran")
+	code, out := runWrap(t, dir, base, pr, "touch "+ran)
+	if code == 0 {
+		t.Error("wrapper succeeded without writing the CA")
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("the harness ran")
+	}
+	if _, err := os.Stat(filepath.Join(out, interactiveStarted)); err == nil {
+		t.Error("the started marker was written")
 	}
 }

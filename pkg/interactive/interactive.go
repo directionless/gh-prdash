@@ -41,7 +41,6 @@ type Options struct {
 	Model  string // already resolved
 	Base   bool   // start on the base branch instead of the PR's head
 	Broker engine.Broker
-	Debug  bool // keep the temp directory and the harness's own logs
 }
 
 func warnf(d Deps, format string, args ...any) {
@@ -133,7 +132,6 @@ func Run(ctx context.Context, d Deps, key reviews.PRKey, o Options) (Output, err
 		BaseStart:  baseStart,
 		PRStart:    prStart,
 		Broker:     o.Broker,
-		Debug:      o.Debug,
 	})
 
 	cleanup()
@@ -144,9 +142,7 @@ func Run(ctx context.Context, d Deps, key reviews.PRKey, o Options) (Output, err
 		return Output{Dir: outDir}, serr
 	}
 	out, lerr := ListOut(outDir)
-	if o.Debug {
-		warnf(d, "interactive: debug: the session's files, and codex's own log if any (codex-log/), are in %s", outDir)
-	} else if lerr == nil && len(out.Branches) == 0 && !out.Uncommitted {
+	if lerr == nil && len(out.Branches) == 0 && !out.Uncommitted {
 		// Nothing to apply: the temp directory only holds a copy of the
 		// PR's diff and private reviews, so don't leave it behind.
 		if err := os.RemoveAll(tmp); err != nil {

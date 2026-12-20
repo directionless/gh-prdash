@@ -36,7 +36,7 @@ func runInteractive(args []string, stdin *os.File, stdout, stderr io.Writer) int
 	harness := fs.String("harness", "claude", "engine to run: claude, or codex (add {\"name\": \"codex\"} to engines)")
 	model := fs.String("model", "", "model (default: the engine's model, else opus for claude)")
 	base := fs.Bool("base", false, "start on the PR's base branch instead of its head")
-	debug := fs.Bool("debug", false, "log every request the token proxy forwards (method, path and status; never headers), keep the temp directory, and keep codex's own log")
+	debug := fs.Bool("debug", false, "log every request the token proxy forwards (method, path and status; never headers)")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "%s\n\nUsage: %s interactive [flags] <PR>\n\n<PR> is a PR URL, owner/repo#N, or N (with exactly one configured repo).\nThe session runs in a container on a throwaway clone; commits are exported as patches.\n\n", buildinfo.String(name), name)
 		fs.PrintDefaults()
@@ -59,14 +59,14 @@ func runInteractive(args []string, stdin *os.File, stdout, stderr io.Writer) int
 		logger.Error("interactive needs a terminal on stdin and stdout (under op run, add --no-masking: masking pipes the output)")
 		return 1
 	}
-	if err := interactiveSession(*configPath, fs.Arg(0), *harness, *model, *base, *debug, stdout, stderr, logger, logs); err != nil {
+	if err := interactiveSession(*configPath, fs.Arg(0), *harness, *model, *base, stdout, stderr, logger, logs); err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
 	}
 	return 0
 }
 
-func interactiveSession(configPath, target, harness, model string, base, debug bool, stdout, stderr io.Writer, logger *slog.Logger, logs *heldWriter) error {
+func interactiveSession(configPath, target, harness, model string, base bool, stdout, stderr io.Writer, logger *slog.Logger, logs *heldWriter) error {
 	cfg, ok := loadConfig(configPath, logger)
 	if !ok {
 		return errors.New("cannot continue without a config")
@@ -114,7 +114,8 @@ func interactiveSession(configPath, target, harness, model string, base, debug b
 
 	var br engine.Broker
 	if cfg.TokenProxy {
-		b, err := startBroker(ctx, []engine.Engine{eng})
+		// codex's TUI refuses a ChatGPT backend that isn't https.
+		b, err := startBroker(ctx, []engine.Engine{eng}, eng.IsCodex())
 		if err != nil {
 			return err
 		}
@@ -147,7 +148,6 @@ func interactiveSession(configPath, target, harness, model string, base, debug b
 		Model:  eng.InteractiveModel(model),
 		Base:   base,
 		Broker: br,
-		Debug:  debug,
 	})
 	return err
 }
