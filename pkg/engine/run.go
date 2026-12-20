@@ -119,6 +119,21 @@ func (e Engine) runOnce(ctx context.Context, run Exec, req Request) (string, err
 	return "", fmt.Errorf("engine %q: %w", e.Name, err)
 }
 
+// TermExec runs argv with env, stdio wired to the terminal.
+type TermExec func(ctx context.Context, argv, env []string) error
+
+// OSTermExec is the real TermExec.
+func OSTermExec(ctx context.Context, argv, env []string) error {
+	if len(argv) == 0 {
+		return errors.New("exec: empty argv")
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // argv is built and checked by RunInteractive
+	cmd.Env = env
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.WaitDelay = stopTimeout
+	return cmd.Run()
+}
+
 // stop stops the container, best effort, on a fresh short context. The
 // runtime gets PATH and HOME only: stopping needs no token.
 func (e Engine) stop(ctx context.Context, run Exec, name string) {

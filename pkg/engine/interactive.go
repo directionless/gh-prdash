@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 )
 
 // defaultInteractiveModel is the claude model for an interactive session when
@@ -159,6 +163,157 @@ func (e Engine) CheckInteractive(ctx context.Context, run Exec) error {
 		return fmt.Errorf("engine %q: an interactive session needs claude or codex, not %q", e.Name, e.Command[0])
 	}
 	if err := e.checkHelp(ctx, run, help); err != nil {
+		return fmt.Errorf("engine %q: %w", e.Name, err)
+	}
+	return nil
+}
+
+// interactiveMaxSession caps an interactive session's token proxy grants:
+// they expire then even if the session goes on. The container isn't stopped.
+const interactiveMaxSession = 2 * time.Hour
+
+// The git identity for commits made in an interactive container, so the
+// user's own isn't passed in.
+const (
+	interactiveGitName  = "prdash interactive"
+	interactiveGitEmail = "interactive@prdash.invalid"
+)
+
+// interactiveGitVars are passed into the container by name; RunInteractive
+// puts their values in the runtime's env.
+var interactiveGitVars = []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"}
+
+// Session is one interactive run.
+type Session struct {
+	Prompt             string
+	Model              string // already resolved (InteractiveModel)
+	WorkDir            string // throwaway clone → /work
+	ContextDir         string // → /prdash:ro
+	OutDir             string // → /out
+	BaseStart, PRStart string // SHAs of <base> and pr when cloned
+	Broker             Broker
+}
+
+// interactiveWrap runs in the container. Its arguments are the out dir, the
+// base and pr starting SHAs, then the harness. It writes codex's sign-in
+// files when given them (and unsets their variables), runs the harness as a
+// child (never exec, so the export still runs), then exports the work to
+// the out dir: uncommitted changes as uncommitted.diff, and each local
+// branch's new commits (not on either starting SHA) as patches in a
+// directory named after the branch, made safe as a single path component.
+// The "--" after the revisions stops git refusing a branch named like a
+// path in the tree as ambiguous. It exits with the harness's status.
+const interactiveWrap = `out="$1"; base="$2"; pr="$3"; shift 3
+if [ -n "${` + codexAuthVar + `+x}" ]; then
+  (umask 077 && mkdir -p "$HOME/.codex" &&
+   printf '%s' "$` + codexAuthVar + `" > "$HOME/.codex/auth.json" &&
+   printf '%s' "$` + codexConfigVar + `" > "$HOME/.codex/config.toml")
+  unset ` + codexAuthVar + ` ` + codexConfigVar + `
+fi
+"$@"; st=$?
+git add -A && { git diff --cached --quiet || git diff --cached > "$out/uncommitted.diff"; }
+git for-each-ref --format='%(refname:short)' refs/heads/ | while read -r b; do
+  [ "$(git rev-list --count "$b" --not "$base" "$pr" --)" -gt 0 ] || continue
+  git format-patch -q -o "$out/$(printf %s "$b" | tr -c 'A-Za-z0-9._-' _)" "$b" --not "$base" "$pr" --
+done
+exit $st
+`
+
+// interactiveArgv is the container command line for an interactive
+// session: the clone at /work, the context read-only at /prdash, the out
+// dir at /out, variables by name only, and the harness behind
+// interactiveWrap.
+func (e Engine) interactiveArgv(s Session, name string, l launch) []string {
+	argv := []string{e.Runtime, "run", "--rm", "-it", "--name", name}
+	if e.IsClaude() {
+		argv = append(argv, "-e", tokenVar)
+	}
+	if e.IsCodex() {
+		argv = append(argv, "-e", codexAuthVar, "-e", codexConfigVar)
+	}
+	for _, v := range l.vars {
+		argv = append(argv, "-e", v)
+	}
+	for _, v := range interactiveGitVars {
+		argv = append(argv, "-e", v)
+	}
+	argv = append(argv,
+		"-v", s.WorkDir+":/work", "-v", s.ContextDir+":/prdash:ro", "-v", s.OutDir+":/out",
+		"-w", "/work", e.Image,
+		"sh", "-c", interactiveWrap, "sh", "/out", s.BaseStart, s.PRStart)
+	return append(argv, e.interactiveHarness(s.Model, s.Prompt)...)
+}
+
+var shaRE = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+// checkSession refuses mount paths that aren't absolute or that hold a ':'
+// (the runtime's mount separator), and starting points that aren't SHAs.
+func checkSession(s Session) error {
+	for name, dir := range map[string]string{"work": s.WorkDir, "context": s.ContextDir, "out": s.OutDir} {
+		if !filepath.IsAbs(dir) || strings.Contains(dir, ":") {
+			return fmt.Errorf("%s dir %q must be an absolute path without ':'", name, dir)
+		}
+	}
+	for name, sha := range map[string]string{"base": s.BaseStart, "pr": s.PRStart} {
+		if !shaRE.MatchString(sha) {
+			return fmt.Errorf("%s start %q is not a commit SHA", name, sha)
+		}
+	}
+	return nil
+}
+
+// RunInteractive runs an interactive session on the terminal and returns
+// when the container exits. Grants last the session, up to
+// interactiveMaxSession, and are revoked on return; the container itself
+// runs until the harness exits or ctx ends. Token values are scrubbed from
+// the error; the terminal output isn't captured, so it can't be.
+func (e Engine) RunInteractive(ctx context.Context, run Exec, term TermExec, s Session) error {
+	err := e.interactiveOnce(ctx, run, term, s)
+	if err != nil {
+		if msg := scrub(err.Error()); msg != err.Error() {
+			// A fresh error: wrapping would keep the token reachable via Unwrap.
+			err = errors.New(msg)
+		}
+	}
+	return err
+}
+
+func (e Engine) interactiveOnce(ctx context.Context, run Exec, term TermExec, s Session) error {
+	if err := e.CheckInteractive(ctx, run); err != nil {
+		return err
+	}
+	if err := checkSession(s); err != nil {
+		return fmt.Errorf("engine %q: %w", e.Name, err)
+	}
+	if err := e.checkInteractiveArgv(e.interactiveHarness(s.Model, s.Prompt)); err != nil {
+		return fmt.Errorf("engine %q: %w", e.Name, err)
+	}
+	env, err := e.Env(os.Getenv)
+	if err != nil {
+		return fmt.Errorf("engine %q: %w", e.Name, err)
+	}
+	// Grants take their expiry from this context's deadline. Grant doesn't
+	// keep the context, so cancelling it after setup revokes nothing.
+	sctx, cancel := context.WithTimeout(ctx, interactiveMaxSession)
+	env, l, revoke, err := e.containerSetup(sctx, run, s.Broker, env)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("engine %q: %w", e.Name, err)
+	}
+	defer revoke()
+	name, err := containerName()
+	if err != nil {
+		return err
+	}
+	argv := e.interactiveArgv(s, name, l)
+	env = append(env,
+		"GIT_AUTHOR_NAME="+interactiveGitName, "GIT_AUTHOR_EMAIL="+interactiveGitEmail,
+		"GIT_COMMITTER_NAME="+interactiveGitName, "GIT_COMMITTER_EMAIL="+interactiveGitEmail)
+	if err := term(ctx, argv, env); err != nil {
+		if ctx.Err() != nil {
+			e.stop(ctx, run, name)
+			return fmt.Errorf("engine %q: %w", e.Name, ctx.Err())
+		}
 		return fmt.Errorf("engine %q: %w", e.Name, err)
 	}
 	return nil
