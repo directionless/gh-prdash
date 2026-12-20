@@ -39,7 +39,7 @@ func writeAuth(t *testing.T, dir string, exp time.Time) string {
 		"auth_mode":      "chatgpt",
 		"last_refresh":   "2026-12-19T19:16:08Z",
 		"tokens": map[string]any{
-			"access_token": access, "id_token": "id-token-value-123", "refresh_token": "real-refresh-secret",
+			"access_token": access, "id_token": "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.id-token-signature-123", "refresh_token": "real-refresh-secret",
 			"account_id": "acct-1",
 		},
 	}

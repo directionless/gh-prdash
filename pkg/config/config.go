@@ -66,6 +66,9 @@ type Config struct {
 	PersonasDir   string // absolute
 	Engines       []Engine
 	ReviewTimeout time.Duration
+	// TokenProxy gives engine containers placeholders instead of sign-in
+	// tokens, swapped for the real ones by a proxy prdash runs.
+	TokenProxy bool
 }
 
 type rawStore struct {
@@ -100,6 +103,7 @@ type rawConfig struct {
 	PersonasDir          string      `json:"personas_dir"`
 	Engines              []rawEngine `json:"engines"`
 	ReviewTimeoutMinutes *int        `json:"review_timeout_minutes"`
+	TokenProxy           bool        `json:"token_proxy"`
 }
 
 // DefaultPath returns $XDG_CONFIG_HOME/prdash/config.json, else
@@ -146,6 +150,7 @@ func Load(path string) (*Config, error) {
 	if raw.Store != nil {
 		cfg.StoreURL = raw.Store.URL
 	}
+	cfg.TokenProxy = raw.TokenProxy
 	cfg.ReviewTimeout = defaultReviewMins * time.Minute
 	if raw.ReviewTimeoutMinutes != nil {
 		cfg.ReviewTimeout = time.Duration(*raw.ReviewTimeoutMinutes) * time.Minute

@@ -39,8 +39,11 @@ type Deps struct {
 		Root() string                           // the clone's directory
 	}
 	Exec engine.Exec
-	Now  func() time.Time
-	Out  io.Writer // one line per pair: the results
+	// Broker, when set, gives engine containers placeholders for their
+	// sign-in tokens.
+	Broker engine.Broker
+	Now    func() time.Time
+	Out    io.Writer // one line per pair: the results
 
 	// Progress gets status lines while the run works: each phase, each pair
 	// starting and finishing, and a heartbeat while an engine runs. nil
@@ -577,7 +580,7 @@ func (b *batch) runUnit(ctx context.Context, tag string, u *unit, e engine.Engin
 	}
 	rel := reviews.Path(key, e.Name, p.Name, meta.HeadSHA)
 	prompt, truncated := BuildPrompt(meta, pw.diff, p)
-	req := engine.Request{Prompt: prompt, Context: p.Context}
+	req := engine.Request{Prompt: prompt, Context: p.Context, Broker: d.Broker}
 	if p.Context == persona.ContextRepo {
 		dir, cleanup, err := d.Repos.Throwaway(ctx, pw.ref, pw.parent)
 		if err != nil {

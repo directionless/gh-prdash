@@ -159,6 +159,11 @@ func (e Engine) containerPrefix(name string) []string {
 // are passed by name only: their values are in the runtime's environment.
 // A codex command runs behind codexSetup, which writes its sign-in file.
 func (e Engine) Argv(ctx persona.Context, workDir, containerName string) []string {
+	return e.launchArgv(ctx, workDir, containerName, launch{})
+}
+
+// launchArgv is Argv plus one run's launch extras.
+func (e Engine) launchArgv(ctx persona.Context, workDir, containerName string, l launch) []string {
 	if e.Sandbox != SandboxContainer {
 		return e.inner(ctx)
 	}
@@ -169,6 +174,9 @@ func (e Engine) Argv(ctx persona.Context, workDir, containerName string) []strin
 	if e.IsCodex() {
 		argv = append(argv, "-e", codexAuthVar)
 	}
+	for _, v := range l.vars {
+		argv = append(argv, "-e", v)
+	}
 	if ctx == persona.ContextRepo && workDir != "" {
 		argv = append(argv, "-v", workDir+":/work", "-w", "/work")
 	} else {
@@ -178,7 +186,17 @@ func (e Engine) Argv(ctx persona.Context, workDir, containerName string) []strin
 	if e.IsCodex() {
 		argv = append(argv, "sh", "-c", codexSetup, "sh")
 	}
-	return append(argv, e.inner(ctx)...)
+	inner := e.inner(ctx)
+	if len(l.args) > 0 {
+		// Before codex's final "-"; claude takes none.
+		n := len(inner)
+		if n > 0 && inner[n-1] == "-" {
+			inner = append(slices.Clone(inner[:n-1]), append(slices.Clone(l.args), "-")...)
+		} else {
+			inner = append(inner, l.args...)
+		}
+	}
+	return append(argv, inner...)
 }
 
 // errNoToken says how to create the container sign-in token.

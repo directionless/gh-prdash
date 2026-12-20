@@ -6,6 +6,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -14,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/directionless/gh-prdash/pkg/broker"
 	"github.com/directionless/gh-prdash/pkg/buildinfo"
 	"github.com/directionless/gh-prdash/pkg/config"
 	"github.com/directionless/gh-prdash/pkg/engine"
@@ -42,6 +45,7 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&personas, "persona", "persona to run (repeatable; default all)")
 	fs.Var(&engines, "engine", "engine to run (repeatable; default all)")
 	force := fs.Bool("force", false, "review again even if a review of this head commit exists")
+	debug := fs.Bool("debug", false, "log every request the token proxy forwards (method and path; never headers)")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "%s\n\nUsage: %s review [flags] <PR>...\n\nEach <PR> is a PR URL, owner/repo#N, or N (with exactly one configured repo).\nEach persona runs on one engine per PR; an engine runs up to its configured jobs at once.\nAn engine that hits a usage limit gets no more reviews this run.\n\n", buildinfo.String(name), name)
 		fs.PrintDefaults()
@@ -57,7 +61,8 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	logger := newLogger(stderr, false)
+	logger := newLogger(stderr, *debug)
+	slog.SetDefault(logger)
 	cfg, ok := loadConfig(*configPath, logger)
 	if !ok {
 		return 1
@@ -118,7 +123,16 @@ func reviewPRs(cfg *config.Config, targets []string, personaNames, engineNames [
 		Out:      stdout,
 		Progress: stderr,
 	}
-	results, err := review.Run(ctx, deps, keys, personas, engine.Resolve(cfg.Engines), review.Options{
+	engines := engine.Resolve(cfg.Engines)
+	if cfg.TokenProxy {
+		b, err := startBroker(ctx, engines)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = b.Close() }()
+		deps.Broker = b
+	}
+	results, err := review.Run(ctx, deps, keys, personas, engines, review.Options{
 		Personas: personaNames,
 		Engines:  engineNames,
 		Force:    force,
@@ -134,4 +148,35 @@ func reviewPRs(cfg *config.Config, targets []string, personaNames, engineNames [
 		err = errors.Join(fmt.Errorf("%d of %d results failed", failed, len(results)), err)
 	}
 	return err
+}
+
+// startBroker starts the token proxy on the address containers reach the
+// host on, with a port the system picks.
+func startBroker(ctx context.Context, engines []engine.Engine) (*broker.Broker, error) {
+	runtime := ""
+	for _, e := range engines {
+		if e.Sandbox != engine.SandboxContainer || e.Off {
+			continue
+		}
+		if runtime != "" && e.Runtime != runtime {
+			return nil, fmt.Errorf("token proxy: engines use different runtimes (%s, %s)", runtime, e.Runtime)
+		}
+		runtime = e.Runtime
+	}
+	if runtime == "" {
+		return nil, errors.New("token proxy: no engine runs in a container")
+	}
+	host, err := engine.BrokerHost(ctx, engine.OSExec, runtime)
+	if err != nil {
+		return nil, err
+	}
+	b, err := broker.New(engine.BrokerUpstreams)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.Start(ctx, net.JoinHostPort(host, "0")); err != nil {
+		return nil, err
+	}
+	slog.Info("token proxy listening", "url", b.URL())
+	return b, nil
 }

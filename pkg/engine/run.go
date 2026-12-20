@@ -21,6 +21,7 @@ type Request struct {
 	Prompt  string
 	Context persona.Context
 	WorkDir string // throwaway clone for repo context; "" for diff
+	Broker  Broker // when set, containers get placeholders instead of tokens
 }
 
 // Exec is how commands run; tests replace it. A nil env inherits the
@@ -74,18 +75,19 @@ func (e Engine) runOnce(ctx context.Context, run Exec, req Request) (string, err
 	if err != nil {
 		return "", fmt.Errorf("engine %q: %w", e.Name, err)
 	}
-	if e.Sandbox == SandboxContainer && e.IsCodex() {
-		auth, err := codexAuth(ctx, run)
-		if err != nil {
+	var l launch
+	if e.Sandbox == SandboxContainer {
+		var cleanup func()
+		if env, l, cleanup, err = e.containerSetup(ctx, run, req.Broker, env); err != nil {
 			return "", fmt.Errorf("engine %q: %w", e.Name, err)
 		}
-		env = append(env, codexAuthVar+"="+auth)
+		defer cleanup()
 	}
 	name, err := containerName()
 	if err != nil {
 		return "", err
 	}
-	argv := e.Argv(req.Context, req.WorkDir, name)
+	argv := e.launchArgv(req.Context, req.WorkDir, name, l)
 
 	dir := ""
 	if e.Sandbox != SandboxContainer {
