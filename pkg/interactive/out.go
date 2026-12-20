@@ -146,24 +146,26 @@ func PrintInstructions(w io.Writer, o Output, meta github.PRMeta) {
 	}
 	fmt.Fprintf(w, "Apply a branch's patches in your own clone, onto the branch it came from\n")
 	fmt.Fprintf(w, "(%s/ onto origin/%s; pr/ onto the PR's branch):\n", sanitizeRef(meta.BaseRef), meta.BaseRef)
-	reset := "git rebase --exec 'git commit --amend --no-edit --reset-author'"
+	// git am keeps the patches' author (the session's placeholder identity);
+	// the rebase resets it to whoever this checkout's git config says.
+	apply := func(pdir string, n int) string {
+		return fmt.Sprintf("git am %s/*.patch && git rebase --exec 'git commit --amend --no-edit --reset-author' HEAD~%d", pdir, n)
+	}
 	for _, b := range o.Branches {
 		pdir := shellQuote(filepath.Join(o.Dir, b.Name))
 		switch {
 		case b.Name == "pr":
 			fmt.Fprintf(w, "%s/ (the PR's branch):\n", b.Name)
 			fmt.Fprintf(w, "  gh pr checkout %d\n", meta.Number)
-			fmt.Fprintf(w, "  git am %s/*.patch\n", pdir)
-			fmt.Fprintf(w, "  %s HEAD~%d\n", reset, b.Patches)
+			fmt.Fprintf(w, "  %s\n", apply(pdir, b.Patches))
 		case meta.BaseRef != "" && b.Name == sanitizeRef(meta.BaseRef):
 			base := shellQuote("origin/" + meta.BaseRef)
 			fmt.Fprintf(w, "%s/ (the PR's base branch):\n", b.Name)
 			fmt.Fprintf(w, "  git switch -c interactive-%d %s\n", meta.Number, base)
-			fmt.Fprintf(w, "  git am %s/*.patch\n", pdir)
-			fmt.Fprintf(w, "  %s %s\n", reset, base)
+			fmt.Fprintf(w, "  %s\n", apply(pdir, b.Patches))
 		default:
 			fmt.Fprintf(w, "%s/ is a branch the agent made; apply it onto whichever branch it was started from (the base or the PR's branch):\n", b.Name)
-			fmt.Fprintf(w, "  git am %s/*.patch\n", pdir)
+			fmt.Fprintf(w, "  %s\n", apply(pdir, b.Patches))
 		}
 	}
 	fmt.Fprintln(w, "then push and open a PR as usual.")

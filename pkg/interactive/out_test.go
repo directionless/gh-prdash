@@ -187,8 +187,8 @@ func TestPrintInstructions(t *testing.T) {
 	for _, w := range []string{
 		"/tmp/x/out", "master/  2 patches", "pr/      1 patch\n",
 		"git switch -c interactive-42 origin/master",
-		"git am /tmp/x/out/master/*.patch",
-		"git rebase --exec 'git commit --amend --no-edit --reset-author' origin/master",
+		"git am /tmp/x/out/master/*.patch && git rebase --exec 'git commit --amend --no-edit --reset-author' HEAD~2\n",
+		"git am /tmp/x/out/pr/*.patch && git rebase --exec 'git commit --amend --no-edit --reset-author' HEAD~1\n",
 		"master/ onto origin/master", "pr/ onto the PR's branch",
 		"warning", "link",
 	} {
