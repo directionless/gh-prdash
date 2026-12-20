@@ -94,8 +94,65 @@ func TestListOutControlChars(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(o.Branches) != 1 || strings.ContainsRune(o.Branches[0].Name, 0x1b) {
+	if len(o.Branches) != 0 || len(o.Removed) != 1 || strings.ContainsRune(o.Removed[0], 0x1b) {
 		t.Fatalf("got %+v", o)
+	}
+}
+
+func TestListOutRemovesUnsafeNames(t *testing.T) {
+	d := t.TempDir()
+	touchFile(t, filepath.Join(d, "x;rm -rf ~", "0001-a.patch"))
+	touchFile(t, filepath.Join(d, "$(cmd)", "0001-a.patch"))
+	touchFile(t, filepath.Join(d, "master", "0001-a.patch"))
+	o, err := ListOut(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(o.Removed) != 2 || !reflect.DeepEqual(o.Branches, []BranchPatches{{"master", 1}}) {
+		t.Fatalf("got %+v", o)
+	}
+	var b bytes.Buffer
+	PrintInstructions(&b, o, github.PRMeta{Number: 1, BaseRef: "master"})
+	for _, l := range strings.Split(b.String(), "\n") {
+		if strings.HasPrefix(l, "  git ") && (strings.Contains(l, "rm -rf") || strings.Contains(l, "$(")) {
+			t.Errorf("command line has untrusted name: %q", l)
+		}
+	}
+}
+
+func TestListOutUnreadableAndDirUncommitted(t *testing.T) {
+	d := t.TempDir()
+	touchFile(t, filepath.Join(d, "locked", "0001-a.patch"))
+	if err := os.Chmod(filepath.Join(d, "locked"), 0); err != nil {
+		t.Fatal(err)
+	}
+	touchFile(t, filepath.Join(d, "uncommitted.diff", "0001-a.patch"))
+	o, err := ListOut(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(o.Removed) != 2 || len(o.Branches) != 0 || o.Uncommitted {
+		t.Fatalf("got %+v", o)
+	}
+}
+
+func TestPrintInstructionsPROnly(t *testing.T) {
+	var b bytes.Buffer
+	PrintInstructions(&b, Output{Dir: "/o", Branches: []BranchPatches{{"pr", 1}}}, github.PRMeta{Number: 42, BaseRef: "master"})
+	s := b.String()
+	if !strings.Contains(s, "gh pr checkout 42") || !strings.Contains(s, "git am /o/pr/*.patch") {
+		t.Errorf("got:\n%s", s)
+	}
+	if strings.Contains(s, "origin/pr") {
+		t.Errorf("origin/pr printed:\n%s", s)
+	}
+}
+
+func TestPrintInstructionsQuotesDir(t *testing.T) {
+	var b bytes.Buffer
+	PrintInstructions(&b, Output{Dir: "/tmp/a b'c", Branches: []BranchPatches{{"master", 1}}}, github.PRMeta{Number: 1, BaseRef: "master"})
+	if !strings.Contains(b.String(), `git am '/tmp/a b'\''c/master'/*.patch`) {
+		t.Errorf("got:\n%s", b.String())
 	}
 }
 

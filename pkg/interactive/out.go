@@ -40,7 +40,18 @@ func ListOut(dir string) (Output, error) {
 	}
 	remove := func(rel string) error {
 		o.Removed = append(o.Removed, reviews.StripControl(rel))
-		return os.RemoveAll(filepath.Join(dir, rel))
+		p := filepath.Join(dir, rel)
+		err := os.RemoveAll(p)
+		if err != nil {
+			// A mode-000 directory can't be emptied; open it up (only
+			// ever a real directory, since chmod follows links) and retry.
+			if fi, lerr := os.Lstat(p); lerr == nil && fi.IsDir() {
+				if os.Chmod(p, 0o700) == nil {
+					err = os.RemoveAll(p)
+				}
+			}
+		}
+		return err
 	}
 	for _, e := range top {
 		name := e.Name()
@@ -49,10 +60,14 @@ func ListOut(dir string) (Output, error) {
 			if name == "uncommitted.diff" {
 				o.Uncommitted = true
 			}
-		case e.IsDir():
+		case e.IsDir() && name != "uncommitted.diff" && safeBranchName(name):
 			sub, err := os.ReadDir(filepath.Join(dir, name))
 			if err != nil {
-				return o, err
+				// Unreadable (for example mode 000): drop it.
+				if err := remove(name); err != nil {
+					return o, err
+				}
+				continue
 			}
 			n := 0
 			for _, s := range sub {
@@ -68,9 +83,9 @@ func ListOut(dir string) (Output, error) {
 				}
 			}
 			if n > 0 {
-				o.Branches = append(o.Branches, BranchPatches{Name: reviews.StripControl(name), Patches: n})
+				o.Branches = append(o.Branches, BranchPatches{Name: name, Patches: n})
 			}
-		default:
+		default: // links, devices, odd directory names (including a directory named uncommitted.diff)
 			if err := remove(name); err != nil {
 				return o, err
 			}
@@ -101,7 +116,7 @@ func PrintInstructions(w io.Writer, o Output, meta github.PRMeta) {
 			return
 		}
 		fmt.Fprintf(w, "interactive: no patches, but uncommitted changes are in %s\n", o.Dir)
-		fmt.Fprintf(w, "Apply them in your own clone with:\n  git apply %s\n", filepath.Join(o.Dir, "uncommitted.diff"))
+		fmt.Fprintf(w, "Apply them in your own clone with:\n  git apply %s\n", shellQuote(filepath.Join(o.Dir, "uncommitted.diff")))
 		return
 	}
 	fmt.Fprintf(w, "interactive: patches in %s\n", o.Dir)
@@ -112,23 +127,31 @@ func PrintInstructions(w io.Writer, o Output, meta github.PRMeta) {
 	for _, b := range o.Branches {
 		fmt.Fprintf(w, "  %-*s  %s\n", width, b.Name+"/", plural(b.Patches))
 	}
-	// Example on the branch that matches the PR's base, else the first.
-	ex := o.Branches[0].Name
-	base := "origin/" + ex
+	fmt.Fprintf(w, "Apply a branch's patches in your own clone, onto the branch it came from\n")
+	fmt.Fprintf(w, "(%s/ onto origin/%s; pr/ onto the PR's branch):\n", sanitizeRef(meta.BaseRef), meta.BaseRef)
+	reset := "git rebase --exec 'git commit --amend --no-edit --reset-author'"
 	for _, b := range o.Branches {
-		if meta.BaseRef != "" && b.Name == sanitizeRef(meta.BaseRef) {
-			ex, base = b.Name, "origin/"+meta.BaseRef
-			break
+		pdir := shellQuote(filepath.Join(o.Dir, b.Name))
+		switch {
+		case b.Name == "pr":
+			fmt.Fprintf(w, "%s/ (the PR's branch):\n", b.Name)
+			fmt.Fprintf(w, "  gh pr checkout %d\n", meta.Number)
+			fmt.Fprintf(w, "  git am %s/*.patch\n", pdir)
+			fmt.Fprintf(w, "  %s HEAD~%d\n", reset, b.Patches)
+		case meta.BaseRef != "" && b.Name == sanitizeRef(meta.BaseRef):
+			base := shellQuote("origin/" + meta.BaseRef)
+			fmt.Fprintf(w, "%s/ (the PR's base branch):\n", b.Name)
+			fmt.Fprintf(w, "  git switch -c interactive-%d %s\n", meta.Number, base)
+			fmt.Fprintf(w, "  git am %s/*.patch\n", pdir)
+			fmt.Fprintf(w, "  %s %s\n", reset, base)
+		default:
+			fmt.Fprintf(w, "%s/ is a branch the agent made; apply it onto whichever branch it was started from (the base or the PR's branch):\n", b.Name)
+			fmt.Fprintf(w, "  git am %s/*.patch\n", pdir)
 		}
 	}
-	fmt.Fprintf(w, "Apply a branch's patches in your own clone, onto the branch it came from\n")
-	fmt.Fprintf(w, "(%s/ onto %s; pr/ onto the PR's branch):\n", ex, base)
-	fmt.Fprintf(w, "  git switch -c interactive-%d %s\n", meta.Number, base)
-	fmt.Fprintf(w, "  git am %s/*.patch\n", filepath.Join(o.Dir, ex))
-	fmt.Fprintf(w, "  git rebase --exec 'git commit --amend --no-edit --reset-author' %s\n", base)
 	fmt.Fprintln(w, "then push and open a PR as usual.")
 	if o.Uncommitted {
-		fmt.Fprintf(w, "Uncommitted changes are also in %s (git apply).\n", filepath.Join(o.Dir, "uncommitted.diff"))
+		fmt.Fprintf(w, "Uncommitted changes are also in %s (git apply).\n", shellQuote(filepath.Join(o.Dir, "uncommitted.diff")))
 	}
 }
 
@@ -142,4 +165,18 @@ func sanitizeRef(s string) string {
 		}
 		return '_'
 	}, s)
+}
+
+// safeBranchName reports whether name is what the export wrapper produces:
+// only [A-Za-z0-9._-], and not "." or "..".
+func safeBranchName(name string) bool {
+	return name != "" && name != "." && name != ".." && sanitizeRef(name) == name
+}
+
+// shellQuote single-quotes s for a POSIX shell.
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-+@:=,") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
