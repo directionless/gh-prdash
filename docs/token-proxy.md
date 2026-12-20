@@ -6,8 +6,8 @@ credentials the container holds. The token proxy makes sure the container
 holds nothing worth leaking: it gets a placeholder, and prdash's proxy
 swaps the placeholder for the real sign-in token on the way out.
 
-It is opt-in (`"token_proxy": true` in the config) until it has been proven
-against the real services; see "Status" below.
+It is on by default; `"token_proxy": false` in the config turns it off and
+passes the tokens into containers instead.
 
 ## Threat model
 
@@ -59,7 +59,8 @@ ANTHROPIC_BASE_URL=http://<gw>:<port>/anthropic
   supported (`engine.BrokerHost`). Not loopback: containers are VMs and
   can't reach the host's loopback. Not `0.0.0.0`: no need to face the LAN.
 - **Lifecycle:** `cmd/gh-prdash/review.go` starts the broker before
-  `review.Run` when `cfg.TokenProxy` is set and closes it after. It reaches
+  `review.Run` when `cfg.TokenProxy` is set (the default) and at least one
+  engine runs in a container, and closes it after. It reaches
   engines through `review.Deps.Broker` → `engine.Request.Broker`.
 
 ### What each engine gets (`engine.containerSetup`, `pkg/engine/brokered.go`)
@@ -158,7 +159,9 @@ scripts weren't kept; the method above is enough to redo it.
 - Proven against the real services on 2026-12-19: claude and codex
   reviews succeeded through the proxy, with no refusals once codex's
   config turned off plugins and apps. Claude calls only `POST /v1/messages`.
-  Still opt-in; make it the default after a few more normal runs.
+  On by default since then. With no engine in a container, review starts
+  no proxy. An unsupported runtime is an error that points at
+  `"token_proxy": false`.
 - Codex accepts the fake-signature JWTs, so it reads their claims without
   verifying them. A future codex that verifies them would break the
   proxy, not leak a token.

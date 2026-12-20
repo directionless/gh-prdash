@@ -129,8 +129,10 @@ func reviewPRs(cfg *config.Config, targets []string, personaNames, engineNames [
 		if err != nil {
 			return err
 		}
-		defer func() { _ = b.Close() }()
-		deps.Broker = b
+		if b != nil {
+			defer func() { _ = b.Close() }()
+			deps.Broker = b
+		}
 	}
 	results, err := review.Run(ctx, deps, keys, personas, engines, review.Options{
 		Personas: personaNames,
@@ -151,7 +153,8 @@ func reviewPRs(cfg *config.Config, targets []string, personaNames, engineNames [
 }
 
 // startBroker starts the token proxy on the address containers reach the
-// host on, with a port the system picks.
+// host on, with a port the system picks. With no engine in a container
+// there is nothing to proxy, and it returns nil.
 func startBroker(ctx context.Context, engines []engine.Engine) (*broker.Broker, error) {
 	runtime := ""
 	for _, e := range engines {
@@ -164,11 +167,11 @@ func startBroker(ctx context.Context, engines []engine.Engine) (*broker.Broker, 
 		runtime = e.Runtime
 	}
 	if runtime == "" {
-		return nil, errors.New("token proxy: no engine runs in a container")
+		return nil, nil
 	}
 	host, err := engine.BrokerHost(ctx, engine.OSExec, runtime)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w (set \"token_proxy\": false to pass tokens into containers instead)", err)
 	}
 	b, err := broker.New(engine.BrokerUpstreams)
 	if err != nil {

@@ -214,6 +214,22 @@ func TestEngineJobs(t *testing.T) {
 	}
 }
 
+func TestTokenProxyDefault(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"repos":[{"repo":"a/b"}]}`:                     true,
+		`{"repos":[{"repo":"a/b"}],"token_proxy":true}`:  true,
+		`{"repos":[{"repo":"a/b"}],"token_proxy":false}`: false,
+	} {
+		cfg, err := Load(writeConfig(t, body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.TokenProxy != want {
+			t.Errorf("%s: TokenProxy = %v", body, cfg.TokenProxy)
+		}
+	}
+}
+
 // codex, like claude, has a built-in command.
 func TestCodexNeedsNoCommand(t *testing.T) {
 	if _, err := Load(writeConfig(t, `{"repos":[{"repo":"a/b"}],"engines":[{"name":"codex"}]}`)); err != nil {
