@@ -37,14 +37,19 @@ var builtinCodexCommand = []string{
 	"codex", "exec", "--ephemeral", "--ignore-rules", "--skip-git-repo-check", "--color", "never",
 }
 
-// codexSetup runs in the container before codex: it writes auth.json and
-// config.toml from codexAuthVar and codexConfigVar into the container's
-// own HOME, drops the variables, and runs the command given as its
-// arguments.
-const codexSetup = `umask 077 && mkdir -p "$HOME/.codex" && ` +
+// codexWriteSignIn is the shell that writes auth.json and config.toml from
+// codexAuthVar and codexConfigVar into the container's own HOME, mode 0600.
+// It sets the umask, so the interactive wrapper runs it in a subshell.
+const codexWriteSignIn = `umask 077 && mkdir -p "$HOME/.codex" && ` +
 	`printf '%s' "$` + codexAuthVar + `" > "$HOME/.codex/auth.json" && ` +
-	`printf '%s' "$` + codexConfigVar + `" > "$HOME/.codex/config.toml" && ` +
-	`unset ` + codexAuthVar + ` ` + codexConfigVar + ` && exec "$@"`
+	`printf '%s' "$` + codexConfigVar + `" > "$HOME/.codex/config.toml"`
+
+// codexUnset drops the sign-in variables once the files are written.
+const codexUnset = `unset ` + codexAuthVar + ` ` + codexConfigVar
+
+// codexSetup runs in the container before codex: it writes the sign-in
+// files, drops the variables, and runs the command given as its arguments.
+const codexSetup = codexWriteSignIn + ` && ` + codexUnset + ` && exec "$@"`
 
 // codexConfig is the container's config.toml. It turns off what a review
 // doesn't need and would only send elsewhere: analytics events, ChatGPT

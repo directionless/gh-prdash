@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -194,24 +195,35 @@ type Session struct {
 	Broker             Broker
 }
 
+// interactiveStarted is the file interactiveWrap creates in the out dir
+// just before it runs the harness. Its presence tells a harness that ran
+// and exited non-zero from a container that failed to start. The container
+// can forge or delete it, which only changes how that exit is reported.
+const interactiveStarted = ".prdash-started"
+
 // interactiveWrap runs in the container. Its arguments are the out dir, the
-// base and pr starting SHAs, then the harness. It writes codex's sign-in
-// files when given them (and unsets their variables), runs the harness as a
-// child (never exec, so the export still runs), then exports the work to
-// the out dir: uncommitted changes as uncommitted.diff, and each local
-// branch's new commits (not on either starting SHA) as patches in a
+// base and pr starting SHAs, then the harness. When given codex's sign-in
+// it writes the files (exiting 1 without running the harness if it can't)
+// and unsets their variables. It marks the session started, runs the
+// harness as a child (never exec, so the export still runs) with Ctrl-C
+// caught so it doesn't kill the wrapper, then, ignoring Ctrl-C, exports the
+// work to the out dir: uncommitted changes as uncommitted.diff, and each
+// local branch's new commits (not on either starting SHA) as patches in a
 // directory named after the branch, made safe as a single path component.
 // The "--" after the revisions stops git refusing a branch named like a
 // path in the tree as ambiguous. It exits with the harness's status.
+// printf, not ':', creates the marker: a failed redirection on a special
+// built-in would end the shell.
 const interactiveWrap = `out="$1"; base="$2"; pr="$3"; shift 3
 if [ -n "${` + codexAuthVar + `+x}" ]; then
-  (umask 077 && mkdir -p "$HOME/.codex" &&
-   printf '%s' "$` + codexAuthVar + `" > "$HOME/.codex/auth.json" &&
-   printf '%s' "$` + codexConfigVar + `" > "$HOME/.codex/config.toml")
-  unset ` + codexAuthVar + ` ` + codexConfigVar + `
+  (` + codexWriteSignIn + `) || { echo 'prdash: could not write codex sign-in' >&2; exit 1; }
+  ` + codexUnset + `
 fi
+printf '' > "$out/` + interactiveStarted + `" 2>/dev/null
+trap : INT
 "$@"; st=$?
-git add -A && { git diff --cached --quiet || git diff --cached > "$out/uncommitted.diff"; }
+trap '' INT
+git add -A && { git diff --cached --quiet || git diff --cached --binary > "$out/uncommitted.diff"; }
 git for-each-ref --format='%(refname:short)' refs/heads/ | while read -r b; do
   [ "$(git rev-list --count "$b" --not "$base" "$pr" --)" -gt 0 ] || continue
   git format-patch -q -o "$out/$(printf %s "$b" | tr -c 'A-Za-z0-9._-' _)" "$b" --not "$base" "$pr" --
@@ -224,16 +236,7 @@ exit $st
 // dir at /out, variables by name only, and the harness behind
 // interactiveWrap.
 func (e Engine) interactiveArgv(s Session, name string, l launch) []string {
-	argv := []string{e.Runtime, "run", "--rm", "-it", "--name", name}
-	if e.IsClaude() {
-		argv = append(argv, "-e", tokenVar)
-	}
-	if e.IsCodex() {
-		argv = append(argv, "-e", codexAuthVar, "-e", codexConfigVar)
-	}
-	for _, v := range l.vars {
-		argv = append(argv, "-e", v)
-	}
+	argv := append([]string{e.Runtime, "run", "--rm", "-it", "--name", name}, e.signInEnvFlags(l)...)
 	for _, v := range interactiveGitVars {
 		argv = append(argv, "-e", v)
 	}
@@ -267,15 +270,36 @@ func checkSession(s Session) error {
 // interactiveMaxSession, and are revoked on return; the container itself
 // runs until the harness exits or ctx ends. Token values are scrubbed from
 // the error; the terminal output isn't captured, so it can't be.
+// When the harness ran and the container then exited non-zero, the error
+// is a *HarnessExitError.
 func (e Engine) RunInteractive(ctx context.Context, run Exec, term TermExec, s Session) error {
 	err := e.interactiveOnce(ctx, run, term, s)
 	if err != nil {
 		if msg := scrub(err.Error()); msg != err.Error() {
 			// A fresh error: wrapping would keep the token reachable via Unwrap.
+			var he *HarnessExitError
+			if errors.As(err, &he) {
+				return &HarnessExitError{Err: errors.New(msg)}
+			}
 			err = errors.New(msg)
 		}
 	}
 	return err
+}
+
+// HarnessExitError is a session whose harness ran, then exited non-zero
+// (or whose container ended abnormally after the harness started). The
+// work, if any, was exported; it is not a failure to launch.
+type HarnessExitError struct{ Err error }
+
+func (e *HarnessExitError) Error() string { return e.Err.Error() }
+func (e *HarnessExitError) Unwrap() error { return e.Err }
+
+// harnessStarted reports whether interactiveWrap marked the session
+// started in outDir. It only looks at the entry, never opens it.
+func harnessStarted(outDir string) bool {
+	fi, err := os.Lstat(filepath.Join(outDir, interactiveStarted))
+	return err == nil && fi.Mode().IsRegular()
 }
 
 func (e Engine) interactiveOnce(ctx context.Context, run Exec, term TermExec, s Session) error {
@@ -313,6 +337,10 @@ func (e Engine) interactiveOnce(ctx context.Context, run Exec, term TermExec, s 
 		if ctx.Err() != nil {
 			e.stop(ctx, run, name)
 			return fmt.Errorf("engine %q: %w", e.Name, ctx.Err())
+		}
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && harnessStarted(s.OutDir) {
+			return &HarnessExitError{Err: fmt.Errorf("engine %q: the session ended with %w", e.Name, err)}
 		}
 		return fmt.Errorf("engine %q: %w", e.Name, err)
 	}

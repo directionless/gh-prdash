@@ -168,16 +168,7 @@ func (e Engine) launchArgv(ctx persona.Context, workDir, containerName string, l
 	if e.Sandbox != SandboxContainer {
 		return e.inner(ctx)
 	}
-	argv := e.containerPrefix(containerName)
-	if e.IsClaude() {
-		argv = append(argv, "-e", tokenVar)
-	}
-	if e.IsCodex() {
-		argv = append(argv, "-e", codexAuthVar, "-e", codexConfigVar)
-	}
-	for _, v := range l.vars {
-		argv = append(argv, "-e", v)
-	}
+	argv := append(e.containerPrefix(containerName), e.signInEnvFlags(l)...)
 	if ctx == persona.ContextRepo && workDir != "" {
 		argv = append(argv, "-v", workDir+":/work", "-w", "/work")
 	} else {
@@ -188,6 +179,23 @@ func (e Engine) launchArgv(ctx persona.Context, workDir, containerName string, l
 		argv = append(argv, "sh", "-c", codexSetup, "sh")
 	}
 	return append(argv, e.inner(ctx)...)
+}
+
+// signInEnvFlags are the -e flags that pass the sign-in into a container
+// by name: the claude token or the codex files' variables, then the
+// launch's own variables. Their values are in the runtime's environment.
+func (e Engine) signInEnvFlags(l launch) []string {
+	var flags []string
+	if e.IsClaude() {
+		flags = append(flags, "-e", tokenVar)
+	}
+	if e.IsCodex() {
+		flags = append(flags, "-e", codexAuthVar, "-e", codexConfigVar)
+	}
+	for _, v := range l.vars {
+		flags = append(flags, "-e", v)
+	}
+	return flags
 }
 
 // errNoToken says how to create the container sign-in token.

@@ -361,6 +361,36 @@ func TestRunInteractiveScrubsError(t *testing.T) {
 	}
 }
 
+func exitStatus(t *testing.T, code string) error {
+	t.Helper()
+	err := exec.CommandContext(t.Context(), "sh", "-c", "exit "+code).Run()
+	if ee := (*exec.ExitError)(nil); !errors.As(err, &ee) {
+		t.Fatalf("err = %v", err)
+	}
+	return err
+}
+
+func TestRunInteractiveHarnessExit(t *testing.T) {
+	t.Setenv(tokenVar, "tok-1234567890")
+	claude, _ := interactiveEngines()
+	for _, started := range []bool{true, false} {
+		resetHelpCache(t)
+		s := realSession()
+		s.OutDir = t.TempDir()
+		if started {
+			if err := os.WriteFile(filepath.Join(s.OutDir, interactiveStarted), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		term := &fakeTerm{err: exitStatus(t, "3")}
+		err := claude.RunInteractive(t.Context(), (&fakeExec{help: interactiveClaudeHelp}).run, term.run, s)
+		var he *HarnessExitError
+		if err == nil || errors.As(err, &he) != started {
+			t.Errorf("started %v: err = %v (%T)", started, err, err)
+		}
+	}
+}
+
 func TestRunInteractiveRefusesBadSession(t *testing.T) {
 	t.Setenv(tokenVar, "tok-1234567890")
 	claude, _ := interactiveEngines()
@@ -456,6 +486,9 @@ func outTree(t *testing.T, out string) map[string]int {
 	}
 	got := map[string]int{}
 	for _, e := range entries {
+		if e.Name() == interactiveStarted {
+			continue
+		}
 		if !e.IsDir() {
 			got[e.Name()] = 0
 			continue
@@ -490,14 +523,15 @@ func TestInteractiveWrapExports(t *testing.T) {
 git checkout -q -b mine pr && echo c > c.txt && git add c.txt && git commit -qm c
 git checkout -q pr && echo a > a.txt && git add a.txt && git commit -qm a
 git checkout -q master && echo b > b.txt && git add b.txt && git commit -qm b
-git checkout -q mine && echo dirty >> c.txt && echo new > untracked.txt`
+git checkout -q mine && echo dirty >> c.txt && echo new > untracked.txt && printf 'a\000b' > bin.dat`
 	code, out := runWrap(t, dir, base, pr, agent)
 	if code != 0 {
 		t.Errorf("exit = %d", code)
 	}
 	checkTree(t, out, map[string]int{"pr/": 1, "master/": 1, "mine/": 1, "uncommitted.diff": 0})
 	diff, err := os.ReadFile(filepath.Join(out, "uncommitted.diff"))
-	if err != nil || !strings.Contains(string(diff), "+dirty") || !strings.Contains(string(diff), "untracked.txt") {
+	if err != nil || !strings.Contains(string(diff), "+dirty") || !strings.Contains(string(diff), "untracked.txt") ||
+		!strings.Contains(string(diff), "GIT binary patch") {
 		t.Errorf("uncommitted.diff = %q, %v", diff, err)
 	}
 }
@@ -538,6 +572,45 @@ func TestInteractiveWrapNoWork(t *testing.T) {
 		t.Errorf("exit = %d", code)
 	}
 	checkTree(t, out, map[string]int{})
+	if !harnessStarted(out) {
+		t.Error("the wrapper did not mark the session started")
+	}
+}
+
+// Ctrl-C in a cooked terminal reaches the whole foreground process group:
+// here the wrapper and the harness, which dies of it. The wrapper must
+// survive it and still export.
+func TestInteractiveWrapSurvivesInterrupt(t *testing.T) {
+	dir, base, pr := wrapRepo(t)
+	code, out := runWrap(t, dir, base, pr, `echo a > a.txt && git add a.txt && git commit -qm a
+kill -INT $PPID; kill -INT $$; sleep 5`)
+	if code == 0 {
+		t.Errorf("exit = 0, want the harness's signal status")
+	}
+	checkTree(t, out, map[string]int{"pr/": 1})
+}
+
+// If codex's sign-in can't be written, the harness must not run without it.
+func TestInteractiveWrapCodexSetupFails(t *testing.T) {
+	dir, base, pr := wrapRepo(t)
+	home := filepath.Join(t.TempDir(), "home")
+	touch := filepath.Join(t.TempDir(), "ran")
+	if err := os.WriteFile(home, nil, 0o600); err != nil { // a file: mkdir fails
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv(codexAuthVar, `{"auth":1}`)
+	t.Setenv(codexConfigVar, "a = 1")
+	code, out := runWrap(t, dir, base, pr, `touch `+touch)
+	if code == 0 {
+		t.Error("exit = 0, want a failure")
+	}
+	if _, err := os.Stat(touch); err == nil {
+		t.Error("the harness ran without its sign-in")
+	}
+	if harnessStarted(out) {
+		t.Error("marked started")
+	}
 }
 
 func TestInteractiveWrapCodexSetup(t *testing.T) {
