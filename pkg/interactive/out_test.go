@@ -1,0 +1,132 @@
+package interactive
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/directionless/gh-prdash/pkg/github"
+)
+
+func touchFile(t *testing.T, p string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListOut(t *testing.T) {
+	d := t.TempDir()
+	touchFile(t, filepath.Join(d, "master", "0001-a.patch"))
+	touchFile(t, filepath.Join(d, "master", "0002-b.patch"))
+	touchFile(t, filepath.Join(d, "master", "notes.txt"))
+	touchFile(t, filepath.Join(d, "pr", "0001-c.patch"))
+	touchFile(t, filepath.Join(d, "uncommitted.diff"))
+	touchFile(t, filepath.Join(d, "stray.txt"))
+	o, err := ListOut(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []BranchPatches{{"master", 2}, {"pr", 1}}
+	if !reflect.DeepEqual(o.Branches, want) || !o.Uncommitted || len(o.Removed) != 0 || o.Dir != d {
+		t.Fatalf("got %+v", o)
+	}
+	if _, err := os.Stat(filepath.Join(d, "stray.txt")); err != nil {
+		t.Fatal("stray top-level file must be left alone")
+	}
+}
+
+func TestListOutRemovesLinks(t *testing.T) {
+	d := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret")
+	touchFile(t, outside)
+	out := filepath.Join(d, "out")
+	touchFile(t, filepath.Join(out, "master", "deep", "x.patch"))
+	if err := os.Symlink(outside, filepath.Join(out, "master", "evil.patch")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/", filepath.Join(out, "link")); err != nil {
+		t.Fatal(err)
+	}
+	o, err := ListOut(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(o.Removed) != 3 || len(o.Branches) != 0 {
+		t.Fatalf("got %+v", o)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatal("link target must survive")
+	}
+	for _, p := range []string{"link", "master/evil.patch", "master/deep"} {
+		if _, err := os.Lstat(filepath.Join(out, p)); err == nil {
+			t.Errorf("%s not removed", p)
+		}
+	}
+}
+
+func TestListOutUncommittedSymlink(t *testing.T) {
+	d := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret")
+	touchFile(t, outside)
+	if err := os.Symlink(outside, filepath.Join(d, "uncommitted.diff")); err != nil {
+		t.Fatal(err)
+	}
+	o, err := ListOut(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Uncommitted || len(o.Removed) != 1 {
+		t.Fatalf("got %+v", o)
+	}
+}
+
+func TestListOutControlChars(t *testing.T) {
+	d := t.TempDir()
+	touchFile(t, filepath.Join(d, "pr\x1b[31m", "0001-a.patch"))
+	o, err := ListOut(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(o.Branches) != 1 || strings.ContainsRune(o.Branches[0].Name, 0x1b) {
+		t.Fatalf("got %+v", o)
+	}
+}
+
+func TestPrintInstructions(t *testing.T) {
+	meta := github.PRMeta{Repo: "o/r", Number: 42, BaseRef: "master"}
+	var b bytes.Buffer
+	PrintInstructions(&b, Output{Dir: "/tmp/x/out", Branches: []BranchPatches{{"master", 2}, {"pr", 1}}, Removed: []string{"link"}}, meta)
+	s := b.String()
+	for _, w := range []string{
+		"/tmp/x/out", "master/  2 patches", "pr/      1 patch\n",
+		"git switch -c interactive-42 origin/master",
+		"git am /tmp/x/out/master/*.patch",
+		"git rebase --exec 'git commit --amend --no-edit --reset-author' origin/master",
+		"master/ onto origin/master", "pr/ onto the PR's branch",
+		"warning", "link",
+	} {
+		if !strings.Contains(s, w) {
+			t.Errorf("missing %q in:\n%s", w, s)
+		}
+	}
+
+	b.Reset()
+	PrintInstructions(&b, Output{Dir: "/o", Uncommitted: true}, meta)
+	s = b.String()
+	if !strings.Contains(s, "no patches") || !strings.Contains(s, "git apply /o/uncommitted.diff") {
+		t.Errorf("got:\n%s", s)
+	}
+
+	b.Reset()
+	PrintInstructions(&b, Output{Dir: "/o"}, meta)
+	if !strings.Contains(b.String(), "no changes") {
+		t.Errorf("got:\n%s", b.String())
+	}
+}
