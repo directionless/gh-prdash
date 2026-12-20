@@ -43,6 +43,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runServe(args[1:], stdout, stderr)
 	case "review":
 		return runReview(args[1:], stdout, stderr)
+	case "interactive":
+		return runInteractive(args[1:], os.Stdin, stdout, stderr)
 	case "help":
 		printHelp(stdout)
 		return 0
@@ -61,6 +63,7 @@ func printHelp(w io.Writer) {
 Usage:
   %[2]s serve [-config FILE] [-debug] [-no-open]   run the dashboard
   %[2]s review [flags] <PR>                        review a pull request with LLM engines and personas
+  %[2]s interactive [flags] <PR>                   open a claude or codex session on a pull request, in a container
   %[2]s help                                       show this help
   %[2]s -version                                   print the version and exit
   %[2]s -check-config [-config FILE]               validate the config, print "config ok" and exit

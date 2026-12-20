@@ -63,6 +63,32 @@ The token proxy, on by default, removes most of that risk. prdash runs a proxy o
 
 An engine with `"sandbox": "none"` runs its command directly on your machine instead of in a container. prdash then refuses Bash: the built-in claude engine runs with no tools on the diff, or Read, Grep and Glob on a repo clone. That limits what a hostile PR can do, but it is no isolation: the process has your user's file access and network, and it inherits prdash's whole environment, which under `op run` includes `GH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`. A custom `command` is only as safe as you make it.
 
+## Interactive sessions
+
+`gh-prdash interactive <PR>` opens a claude (or codex) session on a pull request, in a container, on a throwaway clone. You work with the harness at your terminal; when you exit, the commits you made are exported as patches and prdash prints how to apply them. Nothing is pushed or posted.
+
+```
+op run --env-file=op.env -- ./gh-prdash interactive [flags] <PR>
+```
+
+Flags: `-harness claude|codex` (default `claude`; codex needs `{"name": "codex"}` in `engines`), `-model` (default: the engine's `model`, else `opus` for claude, and codex's own default), `-base` (start on the PR's base branch instead of its head), `-config`, `-debug`. It needs a terminal on stdin and stdout, `store.url` in the config (earlier reviews of the PR are given to the session), and the same container setup as reviews. Only the built-in engines with `"sandbox": "container"` can run it.
+
+What the container sees:
+
+- `/work` (read-write, the working directory): a throwaway clone with two branches, `pr` (the PR's head, checked out unless `-base`) and the base branch.
+- `/prdash` (read-only): the PR's metadata, diff and stored reviews (`/prdash/reviews`).
+- `/out` (read-write): where the exported patches land.
+
+The tokens are placeholders when `token_proxy` is on (see [docs/token-proxy.md](docs/token-proxy.md)); a session's grants last until it ends or 2 hours pass, after which model calls fail and you start a new session. The clone is deleted when the session ends. The patches stay in a temp directory, `prdash-interactive-*` under your temp dir, which prdash keeps and names when you exit, with one subdirectory per branch (`pr/`, `<base>/`). Apply them with `git am`, from a checkout of the PR (`gh pr checkout <N>`) for `pr/`; the printed instructions give the exact commands.
+
+Only commits on branches are exported, not a detached HEAD: have the harness commit on `pr` or the base branch. Uncommitted work is saved as `uncommitted.diff`, but binary changes left uncommitted can't be applied from it, so commit them.
+
+Accepted risks:
+
+- The harness runs with its permission prompts off inside the container, and can run Bash on the PR's code, which is untrusted. The container's reach is the same as for reviews: a placeholder instead of a token, the clone, and nothing else of yours.
+- `/out` is the one writable path back to your machine. prdash treats it as data: it only lists it, never runs or parses what is in it, and removes links and other odd entries. Read a patch before you `git am` it.
+- Raw terminal output: the session's output goes straight to your terminal, and anything in the container, including Bash running PR code through `/dev/tty`, can write escape sequences to it: clipboard writes (OSC 52), misleading links (OSC 8), title changes, or exploits of terminal bugs. This is accepted, not filtered. Turn off clipboard writes from programs in your terminal's settings.
+
 ## Trying it for real
 
 Automated tests use fakes, so check against live GitHub once:

@@ -63,6 +63,16 @@ ANTHROPIC_BASE_URL=http://<gw>:<port>/anthropic
   engine runs in a container, and closes it after. It reaches
   engines through `review.Deps.Broker` → `engine.Request.Broker`.
 
+### Interactive sessions
+
+`gh-prdash interactive` starts the broker the same way and gives its
+container placeholders exactly as a review does (same grants, same
+upstreams). Its grants last until the session ends or
+`interactiveMaxSession` (2 hours, `pkg/engine/interactive.go`) passes,
+whichever comes first. After that the proxy refuses the placeholder, model
+calls fail, and you start a new session. The container may keep running
+until you exit, but it can no longer reach the model.
+
 ### What each engine gets (`engine.containerSetup`, `pkg/engine/brokered.go`)
 
 - **claude:** `CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-prdash-<32 hex>` (the

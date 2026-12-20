@@ -1,0 +1,145 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/directionless/gh-prdash/pkg/buildinfo"
+	"github.com/directionless/gh-prdash/pkg/engine"
+	"github.com/directionless/gh-prdash/pkg/github"
+	"github.com/directionless/gh-prdash/pkg/gitx"
+	"github.com/directionless/gh-prdash/pkg/interactive"
+	"github.com/directionless/gh-prdash/pkg/review"
+)
+
+// isTerminal reports whether f is a character device. Tests replace it.
+var isTerminal = func(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+func runInteractive(args []string, stdin *os.File, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet(name+" interactive", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	configPath := fs.String("config", "", configUsage)
+	harness := fs.String("harness", "claude", "engine to run: claude, or codex (add {\"name\": \"codex\"} to engines)")
+	model := fs.String("model", "", "model (default: the engine's model, else opus for claude)")
+	base := fs.Bool("base", false, "start on the PR's base branch instead of its head")
+	debug := fs.Bool("debug", false, "log every request the token proxy forwards (method and path; never headers)")
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "%s\n\nUsage: %s interactive [flags] <PR>\n\n<PR> is a PR URL, owner/repo#N, or N (with exactly one configured repo).\nThe session runs in a container on a throwaway clone; commits are exported as patches.\n\n", buildinfo.String(name), name)
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fs.Usage()
+		return 2
+	}
+
+	logger := newLogger(stderr, *debug)
+	slog.SetDefault(logger)
+	if !isTerminal(stdin) || !isTerminal(os.Stdout) {
+		logger.Error("interactive needs a terminal on stdin and stdout")
+		return 1
+	}
+	if err := interactiveSession(*configPath, fs.Arg(0), *harness, *model, *base, stdout, stderr, logger); err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	return 0
+}
+
+func interactiveSession(configPath, target, harness, model string, base bool, stdout, stderr io.Writer, logger *slog.Logger) error {
+	cfg, ok := loadConfig(configPath, logger)
+	if !ok {
+		return errors.New("cannot continue without a config")
+	}
+	if cfg.StoreURL == "" {
+		return errors.New("interactive sessions need a store: set store.url in the config")
+	}
+	key, err := review.ParseTarget(target, cfg.Repos)
+	if err != nil {
+		return err
+	}
+	var eng engine.Engine
+	found := false
+	for _, e := range engine.Resolve(cfg.Engines) {
+		if e.Name == harness {
+			eng, found = e, true
+			break
+		}
+	}
+	if !found {
+		if harness == "codex" {
+			return errors.New(`no codex engine: add {"name": "codex"} to "engines" in the config`)
+		}
+		return fmt.Errorf("no engine named %q (use claude or codex)", harness)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := eng.CheckInteractive(ctx, engine.OSExec); err != nil {
+		return err
+	}
+	token, err := tokenFromEnv(ctx)
+	if err != nil {
+		return err
+	}
+	storeDir, err := gitx.DefaultStoreDir()
+	if err != nil {
+		return err
+	}
+	repos, err := gitx.DefaultRepoCache()
+	if err != nil {
+		return err
+	}
+	client := github.NewClient("https://api.github.com/graphql", token, &http.Client{Timeout: 60 * time.Second})
+
+	var br engine.Broker
+	if cfg.TokenProxy {
+		b, err := startBroker(ctx, []engine.Engine{eng})
+		if err != nil {
+			return err
+		}
+		if b != nil {
+			defer func() { _ = b.Close() }()
+			br = b
+		}
+	}
+
+	d := interactive.Deps{
+		FetchPR: client.FetchPR,
+		Repos:   repos,
+		Store:   &gitx.Store{Dir: storeDir, URL: cfg.StoreURL},
+		Git:     gitx.Run,
+		Session: func(ctx context.Context, s engine.Session) error {
+			// The harness gets Ctrl-C through the terminal; the host must
+			// not take the container down with it.
+			signal.Ignore(os.Interrupt)
+			defer signal.Reset(os.Interrupt)
+			return eng.RunInteractive(ctx, engine.OSExec, engine.OSTermExec, s)
+		},
+		Out:  stdout,
+		Warn: stderr,
+	}
+	_, err = interactive.Run(ctx, d, key, interactive.Options{
+		Model:  eng.InteractiveModel(model),
+		Base:   base,
+		Broker: br,
+	})
+	return err
+}

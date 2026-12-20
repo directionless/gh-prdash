@@ -73,7 +73,7 @@ func TestNoArgsAndHelp(t *testing.T) {
 		if code := run(args, &out, &errOut); code != 0 {
 			t.Fatalf("%v: exit %d", args, code)
 		}
-		for _, w := range []string{name + " dev", "serve", "review"} {
+		for _, w := range []string{name + " dev", "serve", "review", "interactive"} {
 			if !strings.Contains(out.String(), w) {
 				t.Errorf("%v: help lacks %q:\n%s", args, w, out.String())
 			}
