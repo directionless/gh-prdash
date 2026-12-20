@@ -73,6 +73,13 @@ whichever comes first. After that the proxy refuses the placeholder, model
 calls fail, and you start a new session. The container may keep running
 until you exit, but it can no longer reach the model.
 
+Accepted risk: nothing stops the user signing in from inside the session
+(claude's `/login`, codex's sign-in screen), which claude or codex may
+offer once the placeholder is refused. Doing so would put a real token,
+refresh token included, in a container running untrusted PR code, beyond
+the proxy's reach and outliving the session's grant. The README tells
+users never to sign in there and to exit and start a new session instead.
+
 ### What each engine gets (`engine.containerSetup`, `pkg/engine/brokered.go`)
 
 - **claude:** `CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-prdash-<32 hex>` (the

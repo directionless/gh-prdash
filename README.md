@@ -81,11 +81,12 @@ What the container sees:
 
 The tokens are placeholders when `token_proxy` is on (see [docs/token-proxy.md](docs/token-proxy.md)); a session's grants last until it ends or 2 hours pass, after which model calls fail and you start a new session. The clone is deleted when the session ends. The patches stay in a temp directory, `prdash-interactive-*` under your temp dir, which prdash keeps and names when you exit, with one subdirectory per branch (`pr/`, `<base>/`). Apply them with `git am`, from a checkout of the PR (`gh pr checkout <N>`) for `pr/`; the printed instructions give the exact commands.
 
-Only commits on branches are exported, not a detached HEAD: have the harness commit on `pr` or the base branch. Uncommitted work is saved as `uncommitted.diff`, but binary changes left uncommitted can't be applied from it, so commit them.
+Only commits on branches are exported, not a detached HEAD: have the harness commit on `pr` or the base branch. Uncommitted work, binary files included, is saved as `uncommitted.diff`.
 
 Accepted risks:
 
 - The harness runs with its permission prompts off inside the container, and can run Bash on the PR's code, which is untrusted. The container's reach is the same as for reviews: a placeholder instead of a token, the clone, and nothing else of yours.
+- Never sign in inside the session (claude's `/login`, codex's sign-in screen). If it asks you to, for example after the 2-hour grant ends or when the placeholder is refused, exit and start a new session. Signing in would put a real token, refresh token included, in a container running the PR's untrusted code, where the token proxy can't protect it and it outlives the session. prdash can't stop you doing this.
 - `/out` is the one writable path back to your machine. prdash treats it as data: it only lists it, never runs or parses what is in it, and removes links and other odd entries. Read a patch before you `git am` it.
 - Raw terminal output: the session's output goes straight to your terminal, and anything in the container, including Bash running PR code through `/dev/tty`, can write escape sequences to it: clipboard writes (OSC 52), misleading links (OSC 8), title changes, or exploits of terminal bugs. This is accepted, not filtered. Turn off clipboard writes from programs in your terminal's settings.
 
