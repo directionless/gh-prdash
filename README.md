@@ -80,7 +80,7 @@ What the container sees:
 - `/work` (read-write, the working directory): a throwaway clone with two branches, `pr` (the PR's head, checked out unless `-base`) and the base branch.
 - `/prdash` (read-only): the PR's metadata, diff and stored reviews (`/prdash/reviews`).
 - `/out` (read-write): where the exported patches land.
-- Environment: the sign-in (or its placeholder), a fixed git identity (`prdash interactive`), and your `TERM` if it's a plain terminal name. Nothing else.
+- Environment: the sign-in (or its placeholder), your git `user.name` and `user.email` (so the patches come back as yours; a placeholder, `prdash interactive`, if they aren't set), and your `TERM` if it's a plain terminal name. Nothing else.
 
 The tokens are placeholders when `token_proxy` is on (see [docs/token-proxy.md](docs/token-proxy.md)); a session's grants last until it ends or 2 hours pass, after which model calls fail and you start a new session. The clone is deleted when the session ends. The patches stay in a temp directory, `prdash-interactive-*` under your temp dir, which prdash keeps and names when you exit, with one subdirectory per branch (`pr/`, `<base>/`). Apply them with `git am`, from a checkout of the PR (`gh pr checkout <N>`) for `pr/`; the printed instructions give the exact commands.
 

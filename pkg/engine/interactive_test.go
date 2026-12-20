@@ -773,3 +773,34 @@ func TestInteractiveWrapCAFailsClosed(t *testing.T) {
 		t.Error("the started marker was written")
 	}
 }
+
+func TestGitIdentity(t *testing.T) {
+	for _, tc := range []struct{ name, email, wantName, wantEmail string }{
+		{"Pat Example", "pat@example.com", "Pat Example", "pat@example.com"},
+		{"", "pat@example.com", interactiveGitName, interactiveGitEmail},
+		{"Pat", "", interactiveGitName, interactiveGitEmail},
+		{"Pat\nEvil", "pat@example.com", interactiveGitName, interactiveGitEmail},
+		{"Pat", "<pat@example.com>", interactiveGitName, interactiveGitEmail},
+		{strings.Repeat("x", 201), "pat@example.com", interactiveGitName, interactiveGitEmail},
+	} {
+		n, e := GitIdentity(tc.name, tc.email)
+		if n != tc.wantName || e != tc.wantEmail {
+			t.Errorf("GitIdentity(%q, %q) = %q, %q", tc.name, tc.email, n, e)
+		}
+	}
+}
+
+func TestRunInteractiveUsesGivenIdentity(t *testing.T) {
+	resetHelpCache(t)
+	t.Setenv(tokenVar, "tok-1234567890")
+	claude, _ := interactiveEngines()
+	term := &fakeTerm{}
+	s := realSession()
+	s.GitName, s.GitEmail = "Pat Example", "pat@example.com"
+	if err := claude.RunInteractive(t.Context(), (&fakeExec{help: interactiveClaudeHelp}).run, term.run, s); err != nil {
+		t.Fatal(err)
+	}
+	if envValue(term.env, "GIT_AUTHOR_NAME") != "Pat Example" || envValue(term.env, "GIT_COMMITTER_EMAIL") != "pat@example.com" {
+		t.Errorf("env = %q", term.env)
+	}
+}

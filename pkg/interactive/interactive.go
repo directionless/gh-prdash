@@ -96,6 +96,10 @@ func Run(ctx context.Context, d Deps, key reviews.PRKey, o Options) (Output, err
 		return Output{}, fmt.Errorf("resolve base: %w", err)
 	}
 	baseStart = strings.TrimSpace(baseStart)
+	// The user's git identity, so the exported patches are theirs.
+	// Missing is fine: the engine falls back to a placeholder.
+	gitName, _ := d.Git(ctx, tmp, "config", "--get", "user.name")
+	gitEmail, _ := d.Git(ctx, tmp, "config", "--get", "user.email")
 	prStart, err := d.Git(ctx, clone, "rev-parse", "--verify", "refs/heads/pr")
 	if err != nil {
 		return Output{}, fmt.Errorf("resolve pr: %w", err)
@@ -131,6 +135,8 @@ func Run(ctx context.Context, d Deps, key reviews.PRKey, o Options) (Output, err
 		OutDir:     outDir,
 		BaseStart:  baseStart,
 		PRStart:    prStart,
+		GitName:    strings.TrimSpace(gitName),
+		GitEmail:   strings.TrimSpace(gitEmail),
 		Broker:     o.Broker,
 	})
 
@@ -142,6 +148,7 @@ func Run(ctx context.Context, d Deps, key reviews.PRKey, o Options) (Output, err
 		return Output{Dir: outDir}, serr
 	}
 	out, lerr := ListOut(outDir)
+	out.ResetAuthor = engine.IsPlaceholderIdentity(strings.TrimSpace(gitName), strings.TrimSpace(gitEmail))
 	if lerr == nil && len(out.Branches) == 0 && !out.Uncommitted {
 		// Nothing to apply: the temp directory only holds a copy of the
 		// PR's diff and private reviews, so don't leave it behind.

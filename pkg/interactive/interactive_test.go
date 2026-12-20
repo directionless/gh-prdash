@@ -94,6 +94,12 @@ func newHarness(t *testing.T, withReviews bool) *harness {
 		Git: func(_ context.Context, dir string, args ...string) (string, error) {
 			h.gitCalls = append(h.gitCalls, strings.Join(args, " "))
 			h.events = append(h.events, "git "+args[0])
+			if args[0] == "config" && args[len(args)-1] == "user.name" {
+				return "Pat Example\n", nil
+			}
+			if args[0] == "config" && args[len(args)-1] == "user.email" {
+				return "pat@example.com\n", nil
+			}
 			if args[0] == "rev-parse" {
 				if args[len(args)-1] == "refs/heads/pr" {
 					return prSHA + "\n", nil
@@ -169,7 +175,7 @@ func TestRunBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(h.sessions[0].OutDir)) })
-	want := []string{"git rev-parse", "git rev-parse", "git checkout", "session"}
+	want := []string{"git rev-parse", "git config", "git config", "git rev-parse", "git checkout", "session"}
 	if strings.Join(h.events, ",") != strings.Join(want, ",") {
 		t.Errorf("events = %v", h.events)
 	}
@@ -296,5 +302,20 @@ func TestRunNoChangesDeletesTemp(t *testing.T) {
 	}
 	if !strings.Contains(h.out.String(), "no changes") {
 		t.Errorf("out = %q", h.out.String())
+	}
+}
+
+func TestRunPassesGitIdentity(t *testing.T) {
+	h := newHarness(t, false)
+	o, err := Run(t.Context(), h.d, h.key, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(h.sessions[0].OutDir)) })
+	if s := h.sessions[0]; s.GitName != "Pat Example" || s.GitEmail != "pat@example.com" {
+		t.Errorf("identity = %q <%q>", s.GitName, s.GitEmail)
+	}
+	if o.ResetAuthor {
+		t.Error("ResetAuthor set with a usable identity")
 	}
 }
