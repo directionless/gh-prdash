@@ -92,7 +92,7 @@ func TestResolveCodex(t *testing.T) {
 		t.Errorf("inner = %q\nwant  %q", got, want)
 	}
 	e = codexEngine(t, config.Engine{Sandbox: "none"})
-	want = append(slices.Clone(builtinCodexCommand), "--sandbox", "read-only", "-")
+	want = append(slices.Clone(builtinCodexCommand), "--ignore-user-config", "--sandbox", "read-only", "-")
 	if got := e.inner(persona.ContextRepo); !slices.Equal(got, want) {
 		t.Errorf("none inner = %q\nwant  %q", got, want)
 	}
@@ -111,25 +111,28 @@ func TestCodexArgvContainer(t *testing.T) {
 }
 
 func TestCheckCodex(t *testing.T) {
-	base := []string{"codex", "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules"}
+	base := []string{"codex", "exec", "--ephemeral", "--ignore-rules"}
 	with := func(extra ...string) []string { return append(slices.Clone(base), extra...) }
+	host := func(extra ...string) []string { return with(append([]string{"--ignore-user-config"}, extra...)...) }
 	cases := map[string]struct {
 		sandbox string
 		argv    []string
 		want    string // "" = passes
 	}{
 		"container":          {SandboxContainer, with("--dangerously-bypass-approvals-and-sandbox", "-"), ""},
-		"host read-only":     {SandboxNone, with("--sandbox", "read-only", "-m", "gpt-5", "-"), ""},
-		"host = form":        {SandboxNone, with("--sandbox=read-only", "-"), ""},
-		"host no sandbox":    {SandboxNone, with("-"), "--sandbox read-only"},
-		"host workspace":     {SandboxNone, with("-s", "workspace-write", "-"), "workspace-write"},
-		"host bypass":        {SandboxNone, with("--sandbox", "read-only", "--dangerously-bypass-approvals-and-sandbox", "-"), "only allowed in a container"},
+		"container ignores":  {SandboxContainer, with("--ignore-user-config", "--dangerously-bypass-approvals-and-sandbox", "-"), "would skip the config"},
+		"host read-only":     {SandboxNone, host("--sandbox", "read-only", "-m", "gpt-5", "-"), ""},
+		"host = form":        {SandboxNone, host("--sandbox=read-only", "-"), ""},
+		"host user config":   {SandboxNone, with("--sandbox", "read-only", "-"), "--ignore-user-config"},
+		"host no sandbox":    {SandboxNone, host("-"), "--sandbox read-only"},
+		"host workspace":     {SandboxNone, host("-s", "workspace-write", "-"), "workspace-write"},
+		"host bypass":        {SandboxNone, host("--sandbox", "read-only", "--dangerously-bypass-approvals-and-sandbox", "-"), "only allowed in a container"},
 		"prompt as argument": {SandboxContainer, with("review this"), "prompt on stdin"},
 		"extra argument":     {SandboxContainer, with("review", "-"), `"review"`},
 		"unknown flag":       {SandboxContainer, with("--full-auto", "-"), "--full-auto"},
 		"config override":    {SandboxContainer, with("-c", "x=y", "-"), "-c"},
 		"not exec":           {SandboxContainer, []string{"codex", "review", "-"}, "codex exec"},
-		"no ephemeral":       {SandboxContainer, []string{"codex", "exec", "--ignore-user-config", "--ignore-rules", "-"}, "--ephemeral"},
+		"no ephemeral":       {SandboxContainer, []string{"codex", "exec", "--ignore-rules", "-"}, "--ephemeral"},
 		"value missing":      {SandboxContainer, with("--model", "-"), "needs a value"},
 	}
 	for name, tc := range cases {

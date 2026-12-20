@@ -157,7 +157,8 @@ func (e Engine) containerPrefix(name string) []string {
 // Argv is the full command line for ctx. In a container, workDir (repo
 // context only) is mounted at /work; diff context mounts nothing. Tokens
 // are passed by name only: their values are in the runtime's environment.
-// A codex command runs behind codexSetup, which writes its sign-in file.
+// A codex command runs behind codexSetup, which writes its sign-in and
+// config files.
 func (e Engine) Argv(ctx persona.Context, workDir, containerName string) []string {
 	return e.launchArgv(ctx, workDir, containerName, launch{})
 }
@@ -172,7 +173,7 @@ func (e Engine) launchArgv(ctx persona.Context, workDir, containerName string, l
 		argv = append(argv, "-e", tokenVar)
 	}
 	if e.IsCodex() {
-		argv = append(argv, "-e", codexAuthVar)
+		argv = append(argv, "-e", codexAuthVar, "-e", codexConfigVar)
 	}
 	for _, v := range l.vars {
 		argv = append(argv, "-e", v)
@@ -186,17 +187,7 @@ func (e Engine) launchArgv(ctx persona.Context, workDir, containerName string, l
 	if e.IsCodex() {
 		argv = append(argv, "sh", "-c", codexSetup, "sh")
 	}
-	inner := e.inner(ctx)
-	if len(l.args) > 0 {
-		// Before codex's final "-"; claude takes none.
-		n := len(inner)
-		if n > 0 && inner[n-1] == "-" {
-			inner = append(slices.Clone(inner[:n-1]), append(slices.Clone(l.args), "-")...)
-		} else {
-			inner = append(inner, l.args...)
-		}
-	}
-	return append(argv, inner...)
+	return append(argv, e.inner(ctx)...)
 }
 
 // errNoToken says how to create the container sign-in token.

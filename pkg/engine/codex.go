@@ -18,6 +18,8 @@ const (
 	codexName = "codex"
 	// codexAuthVar carries the container's auth.json into the container.
 	codexAuthVar = "PRDASH_CODEX_AUTH"
+	// codexConfigVar carries the container's config.toml.
+	codexConfigVar = "PRDASH_CODEX_CONFIG"
 	// codexRefreshMargin: an access token with less than this left is
 	// refreshed on the host first. Codex refreshes on its own once its last
 	// refresh is 8 days old, and tokens last 10, so this is the point where
@@ -32,13 +34,43 @@ const (
 // builtinCodexCommand is the built-in codex engine's command. Its sandbox
 // args and the final "-" (prompt on stdin) are added by inner.
 var builtinCodexCommand = []string{
-	"codex", "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--color", "never",
+	"codex", "exec", "--ephemeral", "--ignore-rules", "--skip-git-repo-check", "--color", "never",
 }
 
-// codexSetup runs in the container before codex: it writes the auth file
-// from codexAuthVar into the container's own HOME, drops the variable, and
-// runs the command given as its arguments.
-const codexSetup = `umask 077 && mkdir -p "$HOME/.codex" && printf '%s' "$` + codexAuthVar + `" > "$HOME/.codex/auth.json" && unset ` + codexAuthVar + ` && exec "$@"`
+// codexSetup runs in the container before codex: it writes auth.json and
+// config.toml from codexAuthVar and codexConfigVar into the container's
+// own HOME, drops the variables, and runs the command given as its
+// arguments.
+const codexSetup = `umask 077 && mkdir -p "$HOME/.codex" && ` +
+	`printf '%s' "$` + codexAuthVar + `" > "$HOME/.codex/auth.json" && ` +
+	`printf '%s' "$` + codexConfigVar + `" > "$HOME/.codex/config.toml" && ` +
+	`unset ` + codexAuthVar + ` ` + codexConfigVar + ` && exec "$@"`
+
+// codexConfig is the container's config.toml. It turns off what a review
+// doesn't need and would only send elsewhere: analytics events, ChatGPT
+// apps (connectors, and their MCP endpoint), and plugins. With a broker it
+// also points codex at it: a model provider using the ChatGPT sign-in on
+// the broker's Codex endpoint, and the broker for the rest of the ChatGPT
+// backend. Each key was checked against codex 0.179 by watching its
+// requests; see docs/token-proxy.md.
+func codexConfig(brokerURL string) string {
+	var b strings.Builder
+	if brokerURL != "" {
+		root := brokerURL + "/" + upstreamOpenAI
+		b.WriteString("model_provider = " + quote(codexProvider) + "\n")
+		b.WriteString("chatgpt_base_url = " + quote(root+"/") + "\n")
+	}
+	b.WriteString("\n[analytics]\nenabled = false\n")
+	b.WriteString("\n[features]\napps = false\nplugins = false\n")
+	if brokerURL != "" {
+		root := brokerURL + "/" + upstreamOpenAI
+		b.WriteString("\n[model_providers." + codexProvider + "]\n")
+		b.WriteString("name = " + quote(codexProvider) + "\n")
+		b.WriteString("base_url = " + quote(root+"/codex") + "\n")
+		b.WriteString("wire_api = \"responses\"\nrequires_openai_auth = true\n")
+	}
+	return b.String()
+}
 
 // IsCodex reports whether the engine runs the codex CLI, and so gets its
 // safety check and, in a container, the container's sign-in.
@@ -47,13 +79,14 @@ func (e Engine) IsCodex() bool {
 }
 
 // codexSandboxArgs: in a container the container is the sandbox, so codex's
-// own is off (it can't run there anyway); on the host commands are
-// read-only.
+// own is off (it can't run there anyway), and the only config is the one
+// prdash writes. On the host commands are read-only and the user's config
+// is ignored.
 func (e Engine) codexSandboxArgs() []string {
 	if e.Sandbox == SandboxContainer {
 		return []string{"--dangerously-bypass-approvals-and-sandbox"}
 	}
-	return []string{"--sandbox", "read-only"}
+	return []string{"--ignore-user-config", "--sandbox", "read-only"}
 }
 
 // codexCreds is the container's copy of the host's codex sign-in.

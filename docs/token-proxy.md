@@ -73,15 +73,47 @@ ANTHROPIC_BASE_URL=http://<gw>:<port>/anthropic
   replaced, API key dropped) with the access token's and id token's
   signatures replaced by `prdash<32 hex>`. Codex can still read their
   claims (expiry, account, plan); OpenAI won't accept them. The whole fake
-  access token is the placeholder. Codex is pointed at the broker with `-c`
-  overrides, added after the safety check (`launch.args`), before the final
-  `-`:
-  - `model_provider="prdash"`
-  - `model_providers.prdash={name="prdash", base_url="<broker>/openai/codex", wire_api="responses", requires_openai_auth=true}`
-  - `chatgpt_base_url="<broker>/openai/"`
+  access token is the placeholder. Codex is pointed at the broker by the
+  container's `config.toml` (`codexConfig`, passed in `PRDASH_CODEX_CONFIG`
+  and written by `codexSetup` next to auth.json):
+  - `model_provider = "prdash"`, a `[model_providers.prdash]` with
+    `base_url = "<broker>/openai/codex"`, `wire_api = "responses"`,
+    `requires_openai_auth = true`
+  - `chatgpt_base_url = "<broker>/openai/"`
 
   This follows OpenAI's "sign in with ChatGPT through a gateway" and
   Tailscale Aperture's codex-subscription setup.
+
+### Codex's config file
+
+Every codex container gets a `config.toml`, with or without the proxy. It
+turns off what a review doesn't need, which would only send requests
+elsewhere. Because of that file, the container runs codex without
+`--ignore-user-config`, which would skip it. The container's codex home
+holds only what prdash writes. On the host (`"sandbox": "none"`) the flag
+stays, so your own `~/.codex/config.toml` is never read; the safety check
+requires it there and refuses it in a container.
+
+Each key was checked against codex 0.179.0 on 2026-12-19. The check ran
+codex with an empty `CODEX_HOME`, a fake ChatGPT sign-in and both base URLs
+pointed at a local logging server, and compared the requests it made with
+and without each key:
+
+| key | stops |
+|---|---|
+| `analytics.enabled = false` | `POST /codex/analytics-events/events` |
+| `features.apps = false` | `POST /api/codex/ps/mcp` (sent with no auth header) and `GET /ps/plugins/suggested/codex` |
+| `features.plugins = false` | `GET /ps/plugins/installed`, `GET /ps/plugins/suggested/codex` |
+| `features.remote_plugin = false` | only `suggested`; covered by `plugins`, so not used |
+| `--ignore-user-config` | makes codex skip `$CODEX_HOME/config.toml` entirely |
+
+With the generated file, codex 0.179 calls only `GET /api/codex/accounts/check`,
+`GET /api/codex/settings/user`, `GET /codex/models` and
+`POST /codex/responses`, all through the proxy and all with the placeholder.
+`codex features list` shows the feature flags and their defaults for the
+installed version. Re-run the check when upgrading codex in the
+Containerfile: rename a key and codex silently ignores it. The probe
+scripts weren't kept; the method above is enough to redo it.
 
 ## Invariants: keep these when changing the code
 
@@ -123,11 +155,13 @@ ANTHROPIC_BASE_URL=http://<gw>:<port>/anthropic
 
 ## Status and open questions
 
-- Unit-tested; not yet proven against the real services. Once both
-  engines review through it, make it the default.
-- Unverified: whether codex accepts the `-c` provider in ChatGPT mode,
-  whether it checks anything beyond the JWT claims, and which side paths
-  each CLI calls (watch `-debug` and the `refused` warnings).
+- Proven against the real services on 2026-12-19: claude and codex
+  reviews succeeded through the proxy, with no refusals once codex's
+  config turned off plugins and apps. Claude calls only `POST /v1/messages`.
+  Still opt-in; make it the default after a few more normal runs.
+- Codex accepts the fake-signature JWTs, so it reads their claims without
+  verifying them. A future codex that verifies them would break the
+  proxy, not leak a token.
 - Terms of service (as of 2026-12): OpenAI documents the ChatGPT-gateway
   setup. Anthropic bars subscription tokens in third-party tools. Here the
   client is still Claude Code, unmodified, with only the token swapped, but

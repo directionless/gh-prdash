@@ -85,9 +85,10 @@ var (
 		"--dangerously-bypass-approvals-and-sandbox": true,
 	}
 	codexValuedFlags = map[string]bool{"--model": true, "-m": true, "--sandbox": true, "-s": true, "--color": true}
-	// codexRequiredFlags must be in a codex engine's argv: no saved session,
-	// and none of the user's config or rules.
-	codexRequiredFlags = []string{"--ephemeral", "--ignore-user-config", "--ignore-rules"}
+	// codexRequiredFlags must be in a codex engine's argv: no saved session
+	// and none of the user's rules. --ignore-user-config is required on the
+	// host and refused in a container (see checkCodexArgv).
+	codexRequiredFlags = []string{"--ephemeral", "--ignore-rules"}
 )
 
 // checkCodexArgv checks a codex argv (argv[0] is the command): "exec" first,
@@ -130,7 +131,13 @@ func (e Engine) checkCodexArgv(argv []string) error {
 		}
 	}
 	if e.Sandbox == SandboxContainer {
+		if seen["--ignore-user-config"] {
+			return errors.New("--ignore-user-config in a container would skip the config prdash writes there (which turns off analytics and plugins, and points codex at the token proxy)")
+		}
 		return nil
+	}
+	if !seen["--ignore-user-config"] {
+		return fmt.Errorf("with sandbox %q a codex engine must use --ignore-user-config", e.Sandbox)
 	}
 	if seen["--dangerously-bypass-approvals-and-sandbox"] {
 		return fmt.Errorf("--dangerously-bypass-approvals-and-sandbox with sandbox %q; it is only allowed in a container", e.Sandbox)

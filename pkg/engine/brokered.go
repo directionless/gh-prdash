@@ -61,7 +61,6 @@ func grantExpiry(ctx context.Context) time.Time {
 // launch is what Run adds to a container's command line for one run.
 type launch struct {
 	vars []string // env names passed into the container; values are in the runtime's env
-	args []string // engine args, before codex's final "-"
 }
 
 // containerSetup returns the runtime's environment and the launch extras
@@ -97,7 +96,7 @@ func (e Engine) containerSetup(ctx context.Context, run Exec, b Broker, env []st
 		if err != nil {
 			return nil, l, noop, err
 		}
-		cleanup := noop
+		cleanup, brokerURL := noop, ""
 		if b != nil {
 			var token, ph string
 			if auth, token, ph, err = brokeredCodexAuth(auth); err != nil {
@@ -106,9 +105,9 @@ func (e Engine) containerSetup(ctx context.Context, run Exec, b Broker, env []st
 			if cleanup, err = b.Grant(upstreamOpenAI, ph, token, grantExpiry(ctx)); err != nil {
 				return nil, l, noop, err
 			}
-			l.args = codexBrokerArgs(b.URL())
+			brokerURL = b.URL()
 		}
-		return append(env, codexAuthVar+"="+auth), l, cleanup, nil
+		return append(env, codexAuthVar+"="+auth, codexConfigVar+"="+codexConfig(brokerURL)), l, cleanup, nil
 	}
 	return env, l, noop, nil
 }
@@ -148,19 +147,6 @@ func brokeredCodexAuth(auth string) (out, token, placeholder string, err error) 
 		return "", "", "", fmt.Errorf("encode codex sign-in: %w", err)
 	}
 	return string(data), token, placeholder, nil
-}
-
-// codexBrokerArgs point codex at the broker: a model provider that uses the
-// ChatGPT sign-in and the broker's Codex endpoint, and the broker for the
-// rest of the ChatGPT backend.
-func codexBrokerArgs(base string) []string {
-	root := base + "/" + upstreamOpenAI
-	return []string{
-		"-c", "model_provider=" + quote(codexProvider),
-		"-c", "model_providers." + codexProvider + `={name=` + quote(codexProvider) +
-			`, base_url=` + quote(root+"/codex") + `, wire_api="responses", requires_openai_auth=true}`,
-		"-c", "chatgpt_base_url=" + quote(root+"/"),
-	}
 }
 
 // quote is a TOML basic string. The values are prdash's own (URLs and

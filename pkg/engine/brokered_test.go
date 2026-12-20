@@ -102,9 +102,10 @@ func TestRunCodexBrokered(t *testing.T) {
 	if strings.HasSuffix(tokens["id_token"].(string), "id-token-signature-123") || tokens["refresh_token"] != codexNoRefresh {
 		t.Errorf("tokens = %v", tokens)
 	}
-	n := len(c.argv)
-	if c.argv[n-1] != "-" || !slices.Contains(c.argv, `chatgpt_base_url="http://192.168.64.1:4567/openai/"`) ||
-		!slices.Contains(c.argv, `model_provider="prdash"`) {
+	if cfg := envValue(c.env, codexConfigVar); cfg != codexConfig(b.URL()) {
+		t.Errorf("config = %q", cfg)
+	}
+	if i := slices.Index(c.argv, "codex"); i < 0 || slices.Contains(c.argv[i:], "-c") || slices.Contains(c.argv, "--ignore-user-config") {
 		t.Errorf("argv = %q", c.argv)
 	}
 	if b.revoked != 1 {
@@ -127,5 +128,40 @@ func TestBrokerHost(t *testing.T) {
 	f = &fakeExec{out: `[]`}
 	if _, err := BrokerHost(t.Context(), f.run, "container"); err == nil {
 		t.Error("no network accepted")
+	}
+}
+
+// The exact files codex was checked against (docs/token-proxy.md): a change
+// here needs checking against codex again.
+func TestCodexConfig(t *testing.T) {
+	want := `
+[analytics]
+enabled = false
+
+[features]
+apps = false
+plugins = false
+`
+	if got := codexConfig(""); got != want {
+		t.Errorf("no broker:\n%s", got)
+	}
+	want = `model_provider = "prdash"
+chatgpt_base_url = "http://192.168.64.1:4567/openai/"
+
+[analytics]
+enabled = false
+
+[features]
+apps = false
+plugins = false
+
+[model_providers.prdash]
+name = "prdash"
+base_url = "http://192.168.64.1:4567/openai/codex"
+wire_api = "responses"
+requires_openai_auth = true
+`
+	if got := codexConfig("http://192.168.64.1:4567"); got != want {
+		t.Errorf("broker:\n%s", got)
 	}
 }
